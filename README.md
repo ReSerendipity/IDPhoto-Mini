@@ -3,9 +3,10 @@
 本地证件照制作工具（源码首版）：输入一张人像，输出常见尺寸与背景色的证件照。
 **只做本地图像处理**——不做云端人脸识别、身份验证或真实证件审核，图片不上传任何第三方服务。
 
-> **当前状态：`CODE_READY_MODEL_UNTESTED`**
-> 源码、自动化测试与本地开发模式冒烟已完成；真实模型权重未下载、未跑通真机推理。
-> 首版模型组合：官方 MODNet（Apache-2.0）+ MTCNN（Apache-2.0），纯 CPU 可跑。
+> **当前状态：`MODEL_TESTED`**
+> 源码、自动化测试与开发模式冒烟已完成；已下载官方权重并跑通真实 MTCNN+MODNet 推理，
+> 导出 295×413px / 300DPI 的一寸证件照（PNG + JPEG）。
+> 首版模型组合：官方 MODNet（Apache-2.0）+ MTCNN（mtcnn-runtime，Apache-2.0），纯 CPU 可跑。
 
 ## 功能（首版）
 
@@ -73,10 +74,27 @@ pytest
 输入校验（坏文件/超限）、API 的 `NOT_READY`/无效输入/预设查询。
 合成图验证裁剪与导出，不依赖真实人像。
 
+本机已放置权重时，3 个 `NOT_READY` 用例按设计跳过（41 项收集 = 38 通过 + 3 跳过，0 失败）。
+
+## 真实推理验证
+
+```powershell
+.\.venv\Scripts\python.exe scripts\real_infer.py `
+    --input results/real-<时间戳>/input.jpg --outdir results/real-<时间戳>
+```
+
+2026-11-24 在本机以公有领域样本（matplotlib `sample_data/grace_hopper.jpg`，61,306 B）实测：
+MTCNN 检出 1 张人脸；MODNet 抠图 alpha 均值 0.7352；单张总耗时约 2.4s（纯 CPU）；
+导出 `idphoto_295x413_300dpi.png`（180,555 B）与 `.jpg`（49,829 B），均为 295×413px / 300DPI。
+权重 SHA256 `07c308cf…84df9`（25,888,640 B），逐项证据见该目录下的 `metrics.json`
+与 `inference.log`；服务链路（`/api/status` `ready=true`、`/api/detect`、`/api/render`）同图复验通过。
+
 ## 显存与性能
 
 - 首版设计档位：**6GB 消费级**。官方参考（Mac M1 Max、非 GPU、CPU）：MODNet+MTCNN 内存约 410MB，
-  单张千像素级图片约 0.2–0.3s。Windows 实测数值可能不同（估算，未实测）。
+  单张千像素级图片约 0.2–0.3s。
+- 本机实测（Windows + CPU，onnxruntime 1.32.0）：512×600 输入走完整链路约 **2.4s**
+  （人脸检测 1.31s + MODNet 抠图 0.86s + 裁剪/导出 0.05s），与设计档位相符。
 - 无独显要求；不引入 CUDA 依赖。
 
 ## 许可
@@ -95,7 +113,9 @@ pytest
 - 无人脸旋转对齐；侧脸/大角度倾斜效果受限。
 - 抠图仅 MODNet；对纯色换底场景未使用 `hivision_modnet`（许可原因）。
 - 任务结果保存在进程内存，服务重启即清空。
-- 真实模型推理未验证（未下载权重）；UI/流水线仅在合成图上验证过传统算法部分。
+- 真实推理已在单张公有领域人像上跑通自动链路；批量多张、其他底色/柔化参数组合、手动裁剪
+  与服务侧 JPEG 导出等路径仅由单元测试覆盖，未做系统性真机回归。
+- MTCNN 在低分辨率/强噪点老照片上依赖默认阈值；漏检时按设计转「手动裁剪」，不会伪造结果。
 
 ## 目录结构
 

@@ -12,7 +12,9 @@
 - 下载地址（官方发布页托管）：
   `https://github.com/Zeyi-Lin/HivisionIDPhotos/releases/download/pretrained-model/modnet_photographic_portrait_matting.onnx`
 - 备用镜像（官方 README 明示）：<https://swanhub.co/ZeYiLin/HivisionIDPhotos_models/tree/main>
-- 硬件：纯 CPU 即可。官方性能参考（Mac M1 Max、非 GPU、CPU）：MODNet+MTCNN 组合内存约 410MB，512×715 图约 0.21s，764×1146 图约 0.25s。→ 6GB 消费级档有官方依据；Windows 实测数值可能不同（估算，未实测）。
+- 硬件：纯 CPU 即可。官方性能参考（Mac M1 Max、非 GPU、CPU）：MODNet+MTCNN 组合内存约 410MB，512×715 图约 0.21s，764×1146 图约 0.25s。→ 6GB 消费级档有官方依据。
+- **本机验证（2026-11-24）**：字节数 25,888,640；SHA256 `07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9`；
+  ONNX I/O 为 `input` float32 `[batch,3,H,W]` → `output` float32 `[batch,1,H,W]`；onnxruntime 1.32.0（CPUExecutionProvider）加载与真实推理通过。
 
 ### 2. MTCNN（人脸检测）
 
@@ -36,6 +38,10 @@
 python scripts/download_models.py            # 下载 MODNet ONNX 到 weights/
 python scripts/download_models.py --force    # 覆盖已有
 ```
+
+GitHub Release 直连若因 TLS 吊销检查失败或大文件传输中断，可对**同一官方 URL**使用
+`curl -L --ssl-no-revoke ...` 并以 `Range` 分片下载后按顺序拼接，再校验字节数与 SHA256
+（本机 2026-11-24 即以此方式取得，哈希见上）。SwanHub 镜像在部分网络下不可达。
 
 无权重时服务照常启动，UI 显示 `NOT_READY`，渲染接口返回 503，绝不静默假成功。
 

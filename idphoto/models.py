@@ -139,7 +139,10 @@ class ModelManager:
 
         self.ensure_ready()
         detector = self._get_detector()
-        arr = np.asarray(image.convert("RGB"), dtype=np.uint8)
+        # mtcnn-runtime 的 detect() 按 BGR 输入约定内部转 RGB；此处显式转换，
+        # 避免把 RGB 数组当作 BGR 送入而错换通道。
+        rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
+        arr = rgb[:, :, ::-1].copy()
         try:
             with self._lock:
                 boxes, landmarks = detector.detect(arr)
@@ -147,8 +150,15 @@ class ModelManager:
             raise FaceDetectionError(f"人脸检测运行失败：{exc}") from exc
 
         faces: list[dict] = []
-        for idx, box in enumerate(boxes or []):
-            vals = np.asarray(box, dtype=float).reshape(-1)
+        if boxes is None:
+            return faces
+        rows = np.asarray(boxes, dtype=float)
+        if rows.size == 0:
+            return faces
+        if rows.ndim == 1:
+            rows = rows.reshape(1, -1)
+        for idx in range(rows.shape[0]):
+            vals = rows[idx].reshape(-1)
             if len(vals) < 4:
                 continue
             x1, y1, x2, y2 = (float(v) for v in vals[:4])
