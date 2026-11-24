@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from idsnap.models import ModelManager
-from idsnap.server import app
+from idphoto.models import ModelManager
+from idphoto.server import app
 
 client = TestClient(app)
 
@@ -29,7 +29,7 @@ def test_status_shape():
 def test_index_page_loads():
     r = client.get("/")
     assert r.status_code == 200
-    assert "IDSnap" in r.text
+    assert "IDPhoto" in r.text
 
 
 def test_presets_exposed():

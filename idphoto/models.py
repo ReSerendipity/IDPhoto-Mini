@@ -79,7 +79,7 @@ class ModelManager:
                 raise ModelNotReadyError(f"NOT_READY：onnxruntime 不可用（{exc}）") from exc
             path = str(self.modnet_path())
             options = ort.SessionOptions()
-            threads = os.environ.get("IDSNAP_THREADS", "").strip()
+            threads = os.environ.get("IDPHOTO_THREADS", "").strip()
             if threads.isdigit() and int(threads) > 0:
                 options.intra_op_num_threads = int(threads)
             try:

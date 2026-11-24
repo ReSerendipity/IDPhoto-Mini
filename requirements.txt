@@ -1,4 +1,4 @@
-# IDSnap-Lite 运行与测试依赖（小型依赖，不含任何模型权重）
+# IDPhoto-Lite 运行与测试依赖（小型依赖，不含任何模型权重）
 fastapi>=0.110,<0.120
 uvicorn>=0.29,<0.40
 python-multipart>=0.0.9

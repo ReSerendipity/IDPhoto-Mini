@@ -1,4 +1,4 @@
-# IDSnap-Lite
+# IDPhoto-Lite
 
 本地证件照制作工具（源码首版）：输入一张人像，输出常见尺寸与背景色的证件照。
 **只做本地图像处理**——不做云端人脸识别、身份验证或真实证件审核，图片不上传任何第三方服务。
@@ -19,7 +19,7 @@
 ## 安装
 
 ```powershell
-cd C:/Users/Doro/APP/repository/IDSnap-Lite
+cd C:/Users/Doro/APP/repository/IDPhoto-Lite
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -42,7 +42,7 @@ python scripts/download_models.py --force    # 覆盖已有
 ## 启动与最小使用
 
 ```powershell
-python -m idsnap        # 默认 http://127.0.0.1:8765 ，仅监听本机
+python -m idphoto        # 默认 http://127.0.0.1:8765 ，仅监听本机
 ```
 
 浏览器打开后：选择图片 →（可选）「检测人脸」查看人脸框与建议裁剪框 →
@@ -100,7 +100,7 @@ pytest
 ## 目录结构
 
 ```
-idsnap/            核心包（sizes/imaging/models/pipeline/jobs/server）
+idphoto/            核心包（sizes/imaging/models/pipeline/jobs/server）
 static/index.html  本地 Web 工作台（单页，无外部 CDN）
 scripts/           权重下载脚本
 config/models.json 模型清单（URL/许可/档位）

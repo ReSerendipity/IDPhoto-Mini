@@ -1,4 +1,4 @@
-"""IDSnap-Lite 本地 Web 工作台（FastAPI，默认只监听 127.0.0.1）。"""
+"""IDPhoto-Lite 本地 Web 工作台（FastAPI，默认只监听 127.0.0.1）。"""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from . import __version__
 from .errors import (
     FaceDetectionError,
-    IdSnapError,
+    IdPhotoError,
     InvalidInputError,
     JobCanceled,
     ModelNotReadyError,
@@ -29,9 +29,9 @@ from .sizes import BACKGROUND_COLORS, MM_PRESETS, OFFICIAL_PRESETS_PX, parse_siz
 
 STATIC_DIR = REPO_ROOT / "static"
 CONFIG_PATH = REPO_ROOT / "config" / "models.json"
-JOB_TIMEOUT = float(os.environ.get("IDSNAP_JOB_TIMEOUT", "120"))
+JOB_TIMEOUT = float(os.environ.get("IDPHOTO_JOB_TIMEOUT", "120"))
 
-app = FastAPI(title="IDSnap-Lite", version=__version__, docs_url=None, redoc_url=None)
+app = FastAPI(title="IDPhoto-Lite", version=__version__, docs_url=None, redoc_url=None)
 
 
 def _load_manifest() -> dict:
@@ -48,7 +48,7 @@ def _err(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
 
 
-def _map_error(exc: IdSnapError) -> JSONResponse:
+def _map_error(exc: IdPhotoError) -> JSONResponse:
     if isinstance(exc, ModelNotReadyError):
         return _err(503, "NOT_READY", str(exc))
     if isinstance(exc, InvalidInputError):
@@ -115,7 +115,7 @@ async def detect(
                 "请在预览中使用「手动裁剪」圈出人像区域。"
             )
         return payload
-    except IdSnapError as exc:
+    except IdPhotoError as exc:
         return _map_error(exc)
 
 
@@ -239,7 +239,7 @@ def job_download(job_id: str, index: int = 0) -> JSONResponse | Response:
     return Response(
         content=buf.getvalue(),
         media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="idsnap_batch.zip"'},
+        headers={"Content-Disposition": 'attachment; filename="idphoto_batch.zip"'},
     )
 
 

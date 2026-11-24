@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from idsnap.errors import InvalidInputError
-from idsnap.sizes import (
+from idphoto.errors import InvalidInputError
+from idphoto.sizes import (
     BACKGROUND_COLORS,
     mm_to_px,
     normalize_hex,

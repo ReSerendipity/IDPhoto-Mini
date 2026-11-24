@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from .errors import FaceDetectionError, IdSnapError, InvalidInputError, JobCanceled
+from .errors import FaceDetectionError, IdPhotoError, InvalidInputError, JobCanceled
 from .imaging import (
     compute_crop_rect,
     composite_on_color,
@@ -143,14 +143,14 @@ def run_job(files: list[tuple[str, bytes]], params: dict, job_id: str) -> None:
                         "data": r["bytes"],
                     }
                 )
-            except IdSnapError as exc:
+            except IdPhotoError as exc:
                 results.append({"filename": name, "ok": False, "error": str(exc)})
         if JOBS.is_canceled(job_id):
             raise JobCanceled("任务已被取消")
         JOBS.update(job_id, status="done", results=results, stage="完成", finished_at=time.time())
     except JobCanceled:
         JOBS.update(job_id, status="canceled", finished_at=time.time())
-    except IdSnapError as exc:
+    except IdPhotoError as exc:
         JOBS.update(
             job_id,
             status="error",

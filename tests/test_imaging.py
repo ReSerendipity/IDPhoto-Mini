@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from idsnap.errors import InvalidInputError
-from idsnap.imaging import (
+from idphoto.errors import InvalidInputError
+from idphoto.imaging import (
     composite_on_color,
     compute_crop_rect,
     crop_with_padding,
@@ -17,7 +17,7 @@ from idsnap.imaging import (
     export_image,
     fit_to_aspect,
 )
-from idsnap.pipeline import parse_manual_rect
+from idphoto.pipeline import parse_manual_rect
 from tests.conftest import make_synthetic_portrait
 
 
