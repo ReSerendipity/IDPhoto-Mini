@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IDSnap-Lite · 本地证件照工作台</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#ffffff; --ink:#1f2329; --muted:#6b7280; --line:#e5e7eb;
+          --accent:#2f6fed; --danger:#d74532; --ok:#1a9e6b; --warn:#b45309; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:#111827; color:#fff; padding:14px 22px; display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  header .sub { color:#9ca3af; font-size:12px; }
+  .badge { padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; }
+  .badge.ready { background:#064e3b; color:#6ee7b7; }
+  .badge.notready { background:#7f1d1d; color:#fecaca; }
+  #banner { display:none; background:#fff7ed; border-bottom:1px solid #fdba74; color:#9a3412;
+             padding:10px 22px; font-size:13px; }
+  main { display:grid; grid-template-columns:minmax(360px,1fr) 380px; gap:16px; padding:16px 22px; max-width:1200px; margin:0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .card h2 { font-size:14px; margin:0 0 12px; color:var(--muted); font-weight:600; letter-spacing:.02em; }
+  #drop { border:2px dashed #c7ccd4; border-radius:10px; padding:26px; text-align:center; color:var(--muted);
+          cursor:pointer; transition:.15s; }
+  #drop.over { border-color:var(--accent); background:#eff4ff; color:var(--accent); }
+  #canvasWrap { position:relative; margin-top:12px; display:none; }
+  canvas { width:100%; border:1px solid var(--line); border-radius:8px; cursor:crosshair; display:block; }
+  .hint { font-size:12px; color:var(--muted); margin-top:8px; line-height:1.6; }
+  label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
+  select, input[type=text], input[type=number] { width:100%; padding:7px 9px; border:1px solid var(--line);
+      border-radius:7px; font-size:13px; background:#fff; color:var(--ink); }
+  .row { display:flex; gap:10px; }
+  .row > div { flex:1; }
+  .radios { display:flex; flex-wrap:wrap; gap:8px; }
+  .radios label { display:inline-flex; align-items:center; gap:5px; margin:0; font-size:12px; color:var(--ink);
+      border:1px solid var(--line); border-radius:999px; padding:5px 10px; cursor:pointer; }
+  .radios input { accent-color:var(--accent); }
+  button { border:0; border-radius:8px; padding:9px 14px; font-size:13px; font-weight:600; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; width:100%; margin-top:14px; }
+  button.primary:disabled { background:#9db8e8; cursor:not-allowed; }
+  button.ghost { background:#eef1f5; color:var(--ink); }
+  button.danger { background:#fee2e2; color:var(--danger); }
+  #msg { margin-top:12px; font-size:13px; display:none; padding:10px 12px; border-radius:8px; }
+  #msg.err { display:block; background:#fef2f2; color:#991b1b; border:1px solid #fecaca; }
+  #msg.info { display:block; background:#eff6ff; color:#1e40af; border:1px solid #bfdbfe; }
+  #jobStage { font-size:12px; color:var(--muted); min-height:16px; margin-top:8px; }
+  #results { margin-top:10px; display:none; }
+  #results .item { display:flex; justify-content:space-between; align-items:center; gap:8px;
+      border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin-bottom:8px; font-size:13px; }
+  #results .item.bad { border-color:#fecaca; background:#fef2f2; }
+  .meta { color:var(--muted); font-size:11px; }
+  a.dl { color:var(--accent); font-weight:600; text-decoration:none; white-space:nowrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>IDSnap-Lite · 本地证件照工作台</h1>
+  <span class="sub">纯本地图像处理 · 图片不上传第三方</span>
+  <span id="statusBadge" class="badge notready">检测中…</span>
+</header>
+<div id="banner"></div>
+<main>
+  <section class="card">
+    <h2>1) 导入人像</h2>
+    <div id="drop">点击选择图片，或拖拽到此处（可多选批量）</div>
+    <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/bmp" multiple style="display:none" />
+    <div id="canvasWrap"><canvas id="cv" width="640" height="640"></canvas></div>
+    <div class="hint" id="canvasHint" style="display:none">手动裁剪：在图上拖出矩形；自动模式下显示人脸框与建议裁剪框。</div>
+  </section>
+
+  <section class="card">
+    <h2>2) 参数</h2>
+    <label for="mode">模式</label>
+    <select id="mode">
+      <option value="auto">自动（人脸检测）</option>
+      <option value="manual">手动裁剪</option>
+    </select>
+    <label for="sizePreset">尺寸预设（官方公开预设，不保证官方审核通过）</label>
+    <select id="sizePreset"></select>
+    <div class="row">
+      <div><label for="customW">自定义宽 px</label><input type="number" id="customW" min="16" max="8000" placeholder="295" /></div>
+      <div><label for="customH">自定义高 px</label><input type="number" id="customH" min="16" max="8000" placeholder="413" /></div>
+    </div>
+    <div class="row">
+      <div><label for="dpi">DPI</label><input type="number" id="dpi" min="72" max="1200" value="300" /></div>
+      <div><label for="format">导出格式</label>
+        <select id="format"><option value="png">PNG（含 DPI 元数据）</option><option value="jpeg">JPEG（含 DPI 元数据）</option></select>
+      </div>
+    </div>
+    <label>背景色</label>
+    <div class="radios" id="bgRadios"></div>
+    <label for="customHex">自定义底色（Hex）</label>
+    <input type="text" id="customHex" placeholder="#4f83ce" />
+    <label for="feather">边缘柔化半径（px，0 为关闭）</label>
+    <input type="number" id="feather" min="0" max="20" step="0.5" value="0" />
+
+    <button class="ghost" id="detectBtn" style="width:100%;margin-top:12px">检测人脸并预览裁剪框</button>
+    <button class="primary" id="renderBtn">开始制作</button>
+    <button class="danger" id="cancelBtn" style="width:100%;margin-top:8px;display:none">取消任务</button>
+    <div id="jobStage"></div>
+    <div id="msg"></div>
+    <div id="results"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const state = { files: [], img: null, scale: 1, face: null, cropRect: null,
+                manualRect: null, dragging: null, jobId: null, pollTimer: null };
+
+/* ---------------- 状态与预设 ---------------- */
+async function refreshStatus() {
+  try {
+    const s = await (await fetch("/api/status")).json();
+    const badge = $("statusBadge"), banner = $("banner");
+    if (s.ready) {
+      badge.textContent = "READY · 模型已就绪"; badge.className = "badge ready";
+      banner.style.display = "none";
+      $("renderBtn").disabled = false;
+    } else {
+      badge.textContent = "NOT_READY · 权重缺失"; badge.className = "badge notready";
+      banner.innerHTML = "<b>NOT_READY</b>：" + (s.missing_weights || []).join("、") +
+        " 未找到。请运行 <code>python scripts/download_models.py</code> 后刷新页面（详见 README 与 docs/MODELS.md）。" +
+        "当前仍可预览与手动裁剪，但无法输出成品。";
+      banner.style.display = "block";
+      $("renderBtn").disabled = true;
+    }
+  } catch (e) { showMsg("无法连接本地服务：" + e, "err"); }
+}
+async function loadPresets() {
+  const p = await (await fetch("/api/presets")).json();
+  $("sizePreset").innerHTML = p.sizes_px.map(s =>
+    `<option value="preset:${s.name}">${s.name} · ${s.width}×${s.height}px</option>`).join("");
+  $("bgRadios").innerHTML = p.backgrounds.map((b, i) =>
+    `<label><input type="radio" name="bg" value="${b.hex}" ${i === 0 ? "checked" : ""} />${b.name}</label>`).join("") +
+    `<label><input type="radio" name="bg" value="custom" />自定义</label>`;
+}
+
+/* ---------------- 画布 ---------------- */
+function fitCanvas(img) {
+  const maxW = 640, maxH = 640;
+  const scale = Math.min(maxW / img.width, maxH / img.height, 1);
+  const cv = $("cv");
+  cv.width = Math.round(img.width * scale);
+  cv.height = Math.round(img.height * scale);
+  return scale;
+}
+function draw() {
+  const cv = $("cv"), ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (!state.img) { $("canvasWrap").style.display = "none"; return; }
+  $("canvasWrap").style.display = "block";
+  ctx.drawImage(state.img, 0, 0, cv.width, cv.height);
+  const s = state.scale;
+  if (state.face) {
+    const [x1, y1, x2, y2] = state.face.box;
+    ctx.strokeStyle = "#22c55e"; ctx.lineWidth = 2;
+    ctx.strokeRect(x1 * s, y1 * s, (x2 - x1) * s, (y2 - y1) * s);
+  }
+  const rect = state.manualRect || state.cropRect;
+  if (rect) {
+    const [x, y, w, h] = rect;
+    ctx.strokeStyle = state.manualRect ? "#f59e0b" : "#2f6fed";
+    ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+    ctx.strokeRect(x * s, y * s, w * s, h * s);
+    ctx.setLineDash([]);
+  }
+  if (state.dragging) {
+    const d = state.dragging;
+    ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 2;
+    ctx.strokeRect(d.x * s, d.y * s, d.w * s, d.h * s);
+  }
+}
+function canvasPos(e) {
+  const r = $("cv").getBoundingClientRect();
+  const cx = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+  const cy = (e.touches ? e.touches[0].clientY : e.clientY) - r.top;
+  return { x: cx / state.scale, y: cy / state.scale };
+}
+$("cv").addEventListener("mousedown", (e) => {
+  if ($("mode").value !== "manual" || !state.img) return;
+  const p = canvasPos(e);
+  state.dragging = { x0: p.x, y0: p.y, x: p.x, y: p.y, w: 0, h: 0 };
+});
+$("cv").addEventListener("mousemove", (e) => {
+  if (!state.dragging) return;
+  const p = canvasPos(e), d = state.dragging;
+  d.x = Math.min(d.x0, p.x); d.y = Math.min(d.y0, p.y);
+  d.w = Math.abs(p.x - d.x0); d.h = Math.abs(p.y - d.y0);
+  draw();
+});
+window.addEventListener("mouseup", () => {
+  if (!state.dragging) return;
+  const d = state.dragging;
+  state.dragging = null;
+  if (d.w > 5 && d.h > 5) {
+    state.manualRect = [d.x, d.y, d.w, d.h];
+    showMsg("已设置手动裁剪框。", "info");
+  }
+  draw();
+});
+
+/* ---------------- 文件与预览 ---------------- */
+function handleFiles(fileList) {
+  state.files = Array.from(fileList || []);
+  if (!state.files.length) return;
+  const f = state.files[0];
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  img.onload = () => {
+    state.img = img; state.scale = fitCanvas(img);
+    state.face = null; state.cropRect = null; state.manualRect = null;
+    $("canvasHint").style.display = "block";
+    draw();
+  };
+  img.src = url;
+  showMsg(`已载入 ${state.files.length} 个文件（预览首张：${f.name}）。`, "info");
+}
+$("drop").addEventListener("click", () => $("fileInput").click());
+$("fileInput").addEventListener("change", (e) => handleFiles(e.target.files));
+["dragover", "dragleave", "drop"].forEach(ev => $("drop").addEventListener(ev, (e) => {
+  e.preventDefault();
+  $("drop").classList.toggle("over", ev === "dragover");
+  if (ev === "drop") handleFiles(e.dataTransfer.files);
+}));
+
+/* ---------------- 参数 ---------------- */
+function currentSizeSpec() {
+  const w = parseInt($("customW").value, 10), h = parseInt($("customH").value, 10);
+  if (w >= 16 && h >= 16) return `px:${w}x${h}`;
+  return $("sizePreset").value;
+}
+function currentBg() {
+  const v = document.querySelector('input[name="bg"]:checked').value;
+  return v === "custom" ? $("customHex").value : v;
+}
+
+/* ---------------- 检测 ---------------- */
+$("detectBtn").addEventListener("click", async () => {
+  if (!state.files.length) return showMsg("请先选择图片。", "err");
+  setBusy(true);
+  try {
+    const fd = new FormData();
+    fd.append("file", state.files[0]);
+    fd.append("size_spec", currentSizeSpec());
+    fd.append("dpi", $("dpi").value);
+    const r = await fetch("/api/detect", { method: "POST", body: fd });
+    const j = await r.json();
+    if (!r.ok) return showMsg(j.error?.message || "检测失败", "err");
+    state.face = j.face || null; state.cropRect = j.crop_rect || null; state.manualRect = null;
+    draw();
+    showMsg(j.message || "检测到 1 张人脸，已给出建议裁剪框。", j.faces === 1 ? "info" : "err");
+  } catch (e) { showMsg("检测请求异常：" + e, "err"); }
+  finally { setBusy(false); }
+});
+
+/* ---------------- 渲染任务 ---------------- */
+$("renderBtn").addEventListener("click", async () => {
+  if (!state.files.length) return showMsg("请先选择图片。", "err");
+  if ($("mode").value === "manual" && !state.manualRect && !state.cropRect)
+    return showMsg("手动裁剪模式下请先在图上拖出裁剪框。", "err");
+  const fd = new FormData();
+  state.files.forEach(f => fd.append("files", f));
+  fd.append("size_spec", currentSizeSpec());
+  fd.append("dpi", $("dpi").value);
+  fd.append("bg_color", currentBg());
+  fd.append("format", $("format").value);
+  fd.append("mode", $("mode").value);
+  fd.append("crop_rect", JSON.stringify(state.manualRect || state.cropRect || ""));
+  fd.append("feather", $("feather").value || "0");
+  $("results").style.display = "none";
+  $("jobStage").textContent = "正在创建任务…";
+  $("cancelBtn").style.display = "none";
+  try {
+    const r = await fetch("/api/render", { method: "POST", body: fd });
+    const j = await r.json();
+    if (!r.ok) {
+      $("jobStage").textContent = "";
+      return showMsg(j.error?.message || "创建任务失败", "err");
+    }
+    state.jobId = j.job_id;
+    $("cancelBtn").style.display = "block";
+    pollJob();
+  } catch (e) { showMsg("创建任务异常：" + e, "err"); }
+});
+function pollJob() {
+  clearTimeout(state.pollTimer);
+  state.pollTimer = setTimeout(async () => {
+    try {
+      const r = await fetch(`/api/jobs/${state.jobId}`);
+      const j = await r.json();
+      if (!r.ok) return showMsg(j.error?.message || "查询任务失败", "err");
+      $("jobStage").textContent = `状态：${j.status}${j.stage ? " · " + j.stage : ""}`;
+      if (j.status === "running" || j.status === "pending") return pollJob();
+      $("cancelBtn").style.display = "none";
+      if (j.status === "error") { $("jobStage").textContent = ""; return showMsg(j.error?.message || "任务失败", "err"); }
+      if (j.status === "canceled") { $("jobStage").textContent = ""; return showMsg("任务已取消。", "info"); }
+      showResults(j);
+    } catch (e) { showMsg("查询任务异常：" + e, "err"); }
+  }, 500);
+}
+function showResults(j) {
+  const oks = j.results.filter(x => x.ok), bads = j.results.filter(x => !x.ok);
+  let html = "";
+  if (oks.length > 1) html += `<a class="dl" href="/api/jobs/${j.job_id}/download">打包下载全部（${oks.length} 张 ZIP）</a>`;
+  html += j.results.map((x, i) => x.ok
+    ? `<div class="item"><span>${x.filename}<br /><span class="meta">${x.width}×${x.height}px · ${x.dpi}DPI · ${x.format.toUpperCase()} · ${(x.bytes / 1024).toFixed(0)}KB</span></span><a class="dl" href="/api/jobs/${j.job_id}/download?index=${i}">下载</a></div>`
+    : `<div class="item bad"><span>${x.filename}<br /><span class="meta">${x.error}</span></span></div>`).join("");
+  const box = $("results");
+  box.innerHTML = html; box.style.display = "block";
+  $("jobStage").textContent = `完成：成功 ${oks.length}，失败 ${bads.length}`;
+  showMsg(bads.length ? `完成，其中 ${bads.length} 个文件失败（见列表）。` : "制作完成，可下载结果。", bads.length ? "err" : "info");
+}
+$("cancelBtn").addEventListener("click", async () => {
+  if (!state.jobId) return;
+  const r = await fetch(`/api/jobs/${state.jobId}/cancel`, { method: "POST" });
+  const j = await r.json();
+  showMsg(r.ok ? "已请求取消。" : (j.error?.message || "取消失败"), r.ok ? "info" : "err");
+});
+
+/* ---------------- 工具 ---------------- */
+function showMsg(text, kind) { const m = $("msg"); m.textContent = text; m.className = kind; }
+function setBusy(b) { $("detectBtn").disabled = b; }
+
+$("sizePreset").addEventListener("change", () => {
+  const m = /^preset:(.+)$/.exec($("sizePreset").value);
+  if (!m) return;
+});
+refreshStatus();
+loadPresets().catch(() => {});
+</script>
+</body>
+</html>

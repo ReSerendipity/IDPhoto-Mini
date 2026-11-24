@@ -1,0 +1,11 @@
+# IDSnap-Lite 运行与测试依赖（小型依赖，不含任何模型权重）
+fastapi>=0.110,<0.120
+uvicorn>=0.29,<0.40
+python-multipart>=0.0.9
+numpy>=1.26,<2.0
+Pillow>=10.0,<12
+onnxruntime>=1.18,<2.0
+opencv-python-headless>=4.8,<5
+mtcnn-runtime>=1.0.0
+pytest>=8.0,<10
+httpx>=0.27,<1.0

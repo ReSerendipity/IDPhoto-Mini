@@ -1,0 +1,159 @@
+"""渲染流水线：输入校验 → 人脸检测/手动裁剪 → 抠图 → 换底 → 带 DPI 导出。"""
+
+from __future__ import annotations
+
+import time
+
+from .errors import FaceDetectionError, IdSnapError, InvalidInputError, JobCanceled
+from .imaging import (
+    compute_crop_rect,
+    composite_on_color,
+    crop_with_padding,
+    decode_image,
+    export_image,
+    fit_to_aspect,
+)
+from .jobs import JOBS
+from .models import ModelManager
+from .sizes import normalize_hex, parse_size_spec
+
+STAGES = ("验证输入", "人脸检测", "裁剪", "抠图", "背景替换", "导出")
+MAX_BATCH_FILES = 20
+MAX_TOTAL_RESULT_BYTES = 120 * 1024 * 1024
+
+
+def _check_cancel(job_id: str | None) -> None:
+    if job_id and JOBS.is_canceled(job_id):
+        raise JobCanceled("任务已被取消")
+
+
+def _stage(job_id: str | None, name: str) -> None:
+    if job_id:
+        JOBS.update(job_id, stage=name)
+
+
+def parse_manual_rect(rect, img_w: int, img_h: int) -> tuple[float, float, float, float]:
+    """把用户给出的 [x,y,w,h]（像素）收敛到图像范围内。"""
+
+    if not isinstance(rect, (list, tuple)) or len(rect) != 4:
+        raise InvalidInputError("手动裁剪参数应为 [x,y,w,h]（像素）")
+    try:
+        x, y, w, h = (float(v) for v in rect)
+    except (TypeError, ValueError) as exc:
+        raise InvalidInputError("手动裁剪数值必须是数字") from exc
+    if w <= 0 or h <= 0:
+        raise InvalidInputError("手动裁剪的宽高必须为正")
+    x = min(max(x, 0.0), float(img_w - 1))
+    y = min(max(y, 0.0), float(img_h - 1))
+    w = min(w, float(img_w) - x)
+    h = min(h, float(img_h) - y)
+    return (x, y, w, h)
+
+
+def render_single(file_bytes: bytes, filename: str, params: dict, job_id: str | None = None) -> dict:
+    """处理单个文件，返回结果字典（含 bytes）。"""
+
+    size = parse_size_spec(params.get("size_spec", "preset:一寸"), params.get("dpi", 300))
+    fmt = str(params.get("format", "png")).lower()
+    if fmt == "jpg":
+        fmt = "jpeg"
+    bg = normalize_hex(params.get("bg_color", "#ffffff"))
+    try:
+        feather = float(params.get("feather", 0) or 0)
+    except (TypeError, ValueError) as exc:
+        raise InvalidInputError("边缘柔化半径必须是数字") from exc
+    mode = str(params.get("mode", "auto"))
+    if mode not in ("auto", "manual"):
+        raise InvalidInputError("模式只能是 auto 或 manual")
+
+    _stage(job_id, "验证输入")
+    _check_cancel(job_id)
+    img = decode_image(file_bytes, filename)
+
+    if mode == "auto":
+        _stage(job_id, "人脸检测")
+        _check_cancel(job_id)
+        faces = ModelManager().detect_faces(img)
+        if len(faces) != 1:
+            raise FaceDetectionError(
+                f"检测到 {len(faces)} 张人脸，无法自动制作证件照；"
+                "请在预览图中改用「手动裁剪」圈出人像后重试。"
+            )
+        rect = compute_crop_rect(
+            img.width, img.height, faces[0]["box"], (size.width_px, size.height_px)
+        )
+    else:
+        rect = parse_manual_rect(params.get("crop_rect"), img.width, img.height)
+
+    _stage(job_id, "裁剪")
+    _check_cancel(job_id)
+    crop_img, meta = crop_with_padding(img, rect)
+    if crop_img.size != (size.width_px, size.height_px):
+        crop_img = fit_to_aspect(crop_img, (size.width_px, size.height_px))
+
+    _stage(job_id, "抠图")
+    _check_cancel(job_id)
+    alpha = ModelManager().matte(crop_img)
+
+    _stage(job_id, "背景替换")
+    _check_cancel(job_id)
+    out = composite_on_color(crop_img.convert("RGB"), alpha, bg, feather)
+
+    _stage(job_id, "导出")
+    _check_cancel(job_id)
+    data = export_image(out, fmt, size.dpi)
+
+    padded = any(meta[k] > 0 for k in ("pad_left", "pad_top", "pad_right", "pad_bottom"))
+    return {
+        "bytes": data,
+        "width": out.width,
+        "height": out.height,
+        "dpi": size.dpi,
+        "format": fmt,
+        "padded": padded,
+        "source": size.source,
+    }
+
+
+def run_job(files: list[tuple[str, bytes]], params: dict, job_id: str) -> None:
+    """批量任务执行体（在线程池里跑）；结果写入任务注册表。"""
+
+    JOBS.update(job_id, status="running", stage="排队")
+    results: list[dict] = []
+    total = 0
+    try:
+        for name, data in files:
+            _check_cancel(job_id)
+            try:
+                r = render_single(data, name, params, job_id)
+                total += len(r["bytes"])
+                if total > MAX_TOTAL_RESULT_BYTES:
+                    raise InvalidInputError("批量结果超过 120MB 上限，请减少文件数量或改用单张处理")
+                results.append(
+                    {
+                        "filename": name,
+                        "ok": True,
+                        "bytes_len": len(r["bytes"]),
+                        "width": r["width"],
+                        "height": r["height"],
+                        "dpi": r["dpi"],
+                        "format": r["format"],
+                        "padded": r["padded"],
+                        "source": r["source"],
+                        "data": r["bytes"],
+                    }
+                )
+            except IdSnapError as exc:
+                results.append({"filename": name, "ok": False, "error": str(exc)})
+        if JOBS.is_canceled(job_id):
+            raise JobCanceled("任务已被取消")
+        JOBS.update(job_id, status="done", results=results, stage="完成", finished_at=time.time())
+    except JobCanceled:
+        JOBS.update(job_id, status="canceled", finished_at=time.time())
+    except IdSnapError as exc:
+        JOBS.update(
+            job_id,
+            status="error",
+            error={"code": "PIPELINE", "message": str(exc)},
+            finished_at=time.time(),
+        )

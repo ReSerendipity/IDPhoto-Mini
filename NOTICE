@@ -1,0 +1,19 @@
+IDSnap-Lite
+Copyright 2026 IDSsnap-Lite contributors
+
+本项目的外壳代码以 Apache License 2.0 发布（见 LICENSE）。
+
+本项目未复制 HivisionIDPhotos 的源码；证件照尺寸与底色的数值预设取自其公开
+配置（demo/assets/size_list_CN.csv、color_list_CN.csv，事实性数据），在此致谢：
+
+  - HivisionIDPhotos <https://github.com/Zeyi-Lin/HivisionIDPhotos>
+    Copyright (c) 2024 Zeyi Lin and SwanLab Team, Apache-2.0（访问日期 2026-11-24）
+
+模型权重不随本仓库分发，来源与许可逐项见 docs/MODELS.md：
+
+  - MODNet（含预训练权重）：Apache-2.0，<https://github.com/ZHKKKe/MODNet>
+  - MTCNN 运行时（mtcnn-runtime，wheel 内含权重）：Apache-2.0，
+    <https://github.com/SAKURA-CAT/mtcnn-runtime>
+
+中国证件照尺寸仅作为常用预设提供，不代表满足任何官方证件审核要求。
+本工具全部处理在本地完成，不上传图片到任何第三方服务。

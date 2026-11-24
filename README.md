@@ -1,0 +1,109 @@
+# IDSnap-Lite
+
+本地证件照制作工具（源码首版）：输入一张人像，输出常见尺寸与背景色的证件照。
+**只做本地图像处理**——不做云端人脸识别、身份验证或真实证件审核，图片不上传任何第三方服务。
+
+> **当前状态：`CODE_READY_MODEL_UNTESTED`**
+> 源码、自动化测试与本地开发模式冒烟已完成；真实模型权重未下载、未跑通真机推理。
+> 首版模型组合：官方 MODNet（Apache-2.0）+ MTCNN（Apache-2.0），纯 CPU 可跑。
+
+## 功能（首版）
+
+1. 导入本地人像，预览人脸区域与建议裁剪框（检测失败可手动裁剪）。
+2. 预设一寸/二寸等常见尺寸（取自官方公开预设），支持自定义像素与 DPI、毫米换算。
+3. 白/蓝/红/黑/深蓝/浅灰背景替换，纯色填充 + 可选边缘柔化。
+4. 单人输出、批量同背景处理（≤20 张）、PNG/JPEG 导出并写入 DPI 元数据。
+5. 人脸检测失败时明确提示手动裁剪，绝不静默输出错误照片。
+6. 无权重时服务照常启动，但 UI 明确显示 `NOT_READY`，渲染接口返回 503。
+
+## 安装
+
+```powershell
+cd C:/Users/Doro/APP/repository/IDSnap-Lite
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+Python ≥ 3.10（开发验证使用 3.12）。依赖均为小型包，不含模型权重。
+
+## 模型下载（用户主动执行）
+
+```powershell
+python scripts/download_models.py            # 下载官方 MODNet ONNX（约 24.7MB）到 weights/
+python scripts/download_models.py --force    # 覆盖已有
+```
+
+- GitHub 下载不畅时使用官方镜像：<https://swanhub.co/ZeYiLin/HivisionIDPhotos_models/tree/main>
+- MTCNN 权重随 `mtcnn-runtime` wheel 内置，无需单独下载。
+- 权重不入库、不随安装包分发；清单与许可见 [docs/MODELS.md](docs/MODELS.md)。
+- **不使用** `hivision_modnet` 权重（上游未单独明示许可）。
+
+## 启动与最小使用
+
+```powershell
+python -m idsnap        # 默认 http://127.0.0.1:8765 ，仅监听本机
+```
+
+浏览器打开后：选择图片 →（可选）「检测人脸」查看人脸框与建议裁剪框 →
+选择尺寸/底色/DPI/格式 → 「开始制作」→ 轮询任务状态 → 下载结果。
+未下载权重时页面顶部显示 `NOT_READY`，制作按钮不可用并给出下载指引。
+
+## API 速查
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/status` | 就绪状态、缺失权重、模型清单 |
+| GET | `/api/presets` | 尺寸/底色预设 |
+| POST | `/api/detect` | 人脸检测 + 建议裁剪框（无脸返回中文提示） |
+| POST | `/api/render` | 创建渲染任务（multipart，支持多文件），返回 `job_id` |
+| GET | `/api/jobs/{id}` | 任务状态/阶段/逐文件结果 |
+| POST | `/api/jobs/{id}/cancel` | 取消任务 |
+| GET | `/api/jobs/{id}/download` | 下载结果（单张直出，多张打包 ZIP） |
+
+错误格式统一为 `{"error": {"code": "...", "message": "中文说明"}}`。
+
+## 测试
+
+```powershell
+pytest
+```
+
+覆盖：尺寸/DPI 计算、裁剪边界与补边、背景合成与边缘柔化、PNG/JPEG DPI 元数据、
+输入校验（坏文件/超限）、API 的 `NOT_READY`/无效输入/预设查询。
+合成图验证裁剪与导出，不依赖真实人像。
+
+## 显存与性能
+
+- 首版设计档位：**6GB 消费级**。官方参考（Mac M1 Max、非 GPU、CPU）：MODNet+MTCNN 内存约 410MB，
+  单张千像素级图片约 0.2–0.3s。Windows 实测数值可能不同（估算，未实测）。
+- 无独显要求；不引入 CUDA 依赖。
+
+## 许可
+
+- 本项目外壳代码：Apache-2.0（[LICENSE](LICENSE)）。
+- 权重：MODNet Apache-2.0；MTCNN（mtcnn-runtime）Apache-2.0。详见 [docs/MODELS.md](docs/MODELS.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 中国证件照尺寸仅作常用预设，**不保证满足任何官方证件审核要求**。
+
+## 隐私边界
+
+- 全部处理在本地内存完成；服务默认只监听 `127.0.0.1`，无对外上传入口。
+- 不提供、也不计划提供云端识别/审核能力。
+
+## 已知限制（首版）
+
+- 无人脸旋转对齐；侧脸/大角度倾斜效果受限。
+- 抠图仅 MODNet；对纯色换底场景未使用 `hivision_modnet`（许可原因）。
+- 任务结果保存在进程内存，服务重启即清空。
+- 真实模型推理未验证（未下载权重）；UI/流水线仅在合成图上验证过传统算法部分。
+
+## 目录结构
+
+```
+idsnap/            核心包（sizes/imaging/models/pipeline/jobs/server）
+static/index.html  本地 Web 工作台（单页，无外部 CDN）
+scripts/           权重下载脚本
+config/models.json 模型清单（URL/许可/档位）
+docs/MODELS.md     代码与权重许可逐项说明
+tests/             自动化测试
+```

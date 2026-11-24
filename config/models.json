@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "default_tier": "6GB",
+  "verified_on": "2026-11-24",
+  "models": [
+    {
+      "id": "modnet_photographic_portrait_matting",
+      "role": "matting",
+      "file": "weights/modnet_photographic_portrait_matting.onnx",
+      "url": "https://github.com/Zeyi-Lin/HivisionIDPhotos/releases/download/pretrained-model/modnet_photographic_portrait_matting.onnx",
+      "mirror": "https://swanhub.co/ZeYiLin/HivisionIDPhotos_models/tree/main",
+      "size_mb": 24.7,
+      "code_license": "Apache-2.0",
+      "weights_license": "Apache-2.0",
+      "upstream": { "name": "MODNet", "url": "https://github.com/ZHKKKe/MODNet" },
+      "notes": "官方 MODNet 预训练权重的 ONNX 版本，由 HivisionIDPhotos 发布页托管；纯 CPU 推理。"
+    },
+    {
+      "id": "mtcnn",
+      "role": "face_detection",
+      "source": "pip: mtcnn-runtime>=1.0.0",
+      "homepage": "https://github.com/SAKURA-CAT/mtcnn-runtime",
+      "weights_license": "Apache-2.0",
+      "notes": "wheel 内置 MTCNN 权重；HivisionIDPhotos 默认人脸检测器，离线、纯 CPU、毫秒级。"
+    }
+  ],
+  "avoided": [
+    {
+      "id": "hivision_modnet",
+      "reason": "对纯色换底适配更好，但上游未单独明示该权重许可；按 COMMON-R1 约束首版禁用。"
+    },
+    {
+      "id": "rmbg-1.4 / birefnet-v1-lite",
+      "reason": "非首版选型：体积更大，且官方 GPU 加速路径约需 16GB 显存。"
+    }
+  ]
+}

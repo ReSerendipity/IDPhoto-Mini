@@ -1,0 +1,162 @@
+"""按需加载的模型适配层。
+
+- 权重不入库、不随包分发；缺失时对外明确 NOT_READY，绝不静默假成功。
+- 首版只使用：官方 MODNet ONNX（Apache-2.0）+ MTCNN（mtcnn-runtime，Apache-2.0）。
+- 禁止使用许可未单独明示的 hivision_modnet 权重。
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from .errors import FaceDetectionError, ModelNotReadyError, ModelRuntimeError
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+WEIGHTS_DIR = REPO_ROOT / "weights"
+MODNET_FILENAME = "modnet_photographic_portrait_matting.onnx"
+MODNET_INPUT_SIZE = 512
+
+
+class ModelManager:
+    """进程内单例：负责权重检查与惰性加载。"""
+
+    _instance: "ModelManager | None" = None
+    _singleton_lock = threading.Lock()
+
+    def __new__(cls) -> "ModelManager":
+        with cls._singleton_lock:
+            if cls._instance is None:
+                cls._instance = super().__new__(cls)
+                cls._instance.__initialized = False
+        return cls._instance
+
+    def __init__(self) -> None:
+        if getattr(self, "__initialized", False):
+            return
+        self._lock = threading.RLock()
+        self._session = None
+        self._detector = None
+        self.__initialized = True
+
+    # ------------------------------------------------------------------ 状态
+    @property
+    def weights_dir(self) -> Path:
+        return WEIGHTS_DIR
+
+    def modnet_path(self) -> Path:
+        return WEIGHTS_DIR / MODNET_FILENAME
+
+    def missing_weights(self) -> list[str]:
+        missing = []
+        if not self.modnet_path().is_file():
+            missing.append(MODNET_FILENAME)
+        return missing
+
+    @property
+    def ready(self) -> bool:
+        return not self.missing_weights()
+
+    def ensure_ready(self) -> None:
+        missing = self.missing_weights()
+        if missing:
+            raise ModelNotReadyError(
+                "NOT_READY：模型权重缺失 "
+                + "、".join(missing)
+                + "。请运行 scripts/download_models.py 或按 README 说明放入 weights/ 目录。"
+            )
+
+    # ------------------------------------------------------------- MODNet 抠图
+    def _get_session(self):
+        if self._session is None:
+            try:
+                import onnxruntime as ort
+            except Exception as exc:  # noqa: BLE001
+                raise ModelNotReadyError(f"NOT_READY：onnxruntime 不可用（{exc}）") from exc
+            path = str(self.modnet_path())
+            options = ort.SessionOptions()
+            threads = os.environ.get("IDSNAP_THREADS", "").strip()
+            if threads.isdigit() and int(threads) > 0:
+                options.intra_op_num_threads = int(threads)
+            try:
+                self._session = ort.InferenceSession(
+                    path, sess_options=options, providers=["CPUExecutionProvider"]
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise ModelNotReadyError(f"NOT_READY：MODNet 权重无法加载（{exc}）") from exc
+        return self._session
+
+    def matte(self, image: Image.Image) -> np.ndarray:
+        """返回与原图同尺寸的 float32 alpha 掩码，范围 [0,1]。"""
+
+        self.ensure_ready()
+        src = image.convert("RGB")
+        w, h = src.size
+        small = src.resize((MODNET_INPUT_SIZE, MODNET_INPUT_SIZE), Image.BILINEAR)
+        arr = np.asarray(small, dtype=np.float32) / 255.0
+        arr = (arr - 0.5) / 0.5
+        arr = arr.transpose(2, 0, 1)[None, ...].astype(np.float32)
+        session = self._get_session()
+        try:
+            with self._lock:
+                outputs = session.run(None, {session.get_inputs()[0].name: arr})
+        except Exception as exc:  # noqa: BLE001
+            raise ModelRuntimeError(f"MODNet 推理失败：{exc}") from exc
+        alpha = np.asarray(outputs[0], dtype=np.float32).squeeze()
+        if alpha.ndim == 3 and alpha.shape[-1] == 1:
+            alpha = alpha[..., 0]
+        if alpha.ndim != 2:
+            raise ModelRuntimeError(f"MODNet 输出形状异常：{alpha.shape}")
+        alpha = np.clip(alpha, 0.0, 1.0)
+        if alpha.shape != (h, w):
+            alpha_img = Image.fromarray((alpha * 255).astype(np.uint8), mode="L").resize(
+                (w, h), Image.BILINEAR
+            )
+            alpha = np.asarray(alpha_img, dtype=np.float32) / 255.0
+        return alpha
+
+    # ------------------------------------------------------------- MTCNN 检测
+    def _get_detector(self):
+        if self._detector is None:
+            try:
+                from mtcnnruntime import MTCNN
+            except Exception as exc:  # noqa: BLE001
+                raise ModelNotReadyError(
+                    f"NOT_READY：MTCNN 运行时（mtcnn-runtime）不可用（{exc}）"
+                ) from exc
+            try:
+                self._detector = MTCNN()
+            except Exception as exc:  # noqa: BLE001
+                raise ModelNotReadyError(f"NOT_READY：MTCNN 初始化失败（{exc}）") from exc
+        return self._detector
+
+    def detect_faces(self, image: Image.Image) -> list[dict]:
+        """返回 [{'box': [x1,y1,x2,y2], 'landmarks': [[x,y]×5] | None}, ...]。"""
+
+        self.ensure_ready()
+        detector = self._get_detector()
+        arr = np.asarray(image.convert("RGB"), dtype=np.uint8)
+        try:
+            with self._lock:
+                boxes, landmarks = detector.detect(arr)
+        except Exception as exc:  # noqa: BLE001
+            raise FaceDetectionError(f"人脸检测运行失败：{exc}") from exc
+
+        faces: list[dict] = []
+        for idx, box in enumerate(boxes or []):
+            vals = np.asarray(box, dtype=float).reshape(-1)
+            if len(vals) < 4:
+                continue
+            x1, y1, x2, y2 = (float(v) for v in vals[:4])
+            if x2 <= x1 or y2 <= y1:
+                continue
+            lm = None
+            if landmarks is not None and idx < len(landmarks):
+                pts = np.asarray(landmarks[idx], dtype=float).reshape(-1, 2)
+                lm = [[float(p[0]), float(p[1])] for p in pts]
+            faces.append({"box": [x1, y1, x2, y2], "landmarks": lm})
+        return faces
