@@ -409,7 +409,9 @@ foreach ($file in $artifacts) {
     $sumLines += "$hash  $($file.Name)"
     $upload += [pscustomobject]@{ file = $file.Name; bytes = $file.Length; sha256 = $hash }
 }
-$sumLines | Set-Content -LiteralPath (Join-Path $distDir 'SHA256SUMS') -Encoding ascii
+$sumPath = Join-Path $distDir 'SHA256SUMS'
+[System.IO.File]::WriteAllText($sumPath, ($sumLines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+if ([System.IO.File]::ReadAllBytes($sumPath) -contains 13) { throw 'SHA256SUMS 必须使用 LF 行尾' }
 $upload | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $distDir 'upload-list.json') -Encoding utf8
 $upload | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 
