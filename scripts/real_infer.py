@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""IDPhoto-Lite 真实推理脚本（官方 MODNet ONNX + MTCNN/mtcnn-runtime）。
+"""IDPhoto-Mini 真实推理脚本（官方 MODNet ONNX + MTCNN/mtcnn-runtime）。
 
 走项目既有流水线：人脸检测 → 裁剪 → MODNet 抠图 → 纯色换底（可选柔化）→
 带 DPI 元数据导出 PNG/JPEG，并把耗时、alpha 统计、权重哈希等证据落盘。
@@ -57,7 +57,7 @@ def _library_version(name: str) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="IDPhoto-Lite 真实推理")
+    parser = argparse.ArgumentParser(description="IDPhoto-Mini 真实推理")
     parser.add_argument("--input", required=True, help="输入人像路径")
     parser.add_argument("--outdir", required=True, help="输出目录")
     parser.add_argument("--size", default="preset:一寸", help="尺寸预设，如 preset:一寸 / preset:二寸")

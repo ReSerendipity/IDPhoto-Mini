@@ -1,4 +1,4 @@
-"""IDPhoto-Lite 本地 Web 工作台（FastAPI，默认只监听 127.0.0.1）。"""
+"""IDPhoto-Mini 本地 Web 工作台（FastAPI，默认只监听 127.0.0.1）。"""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ STATIC_DIR = REPO_ROOT / "static"
 CONFIG_PATH = REPO_ROOT / "config" / "models.json"
 JOB_TIMEOUT = float(os.environ.get("IDPHOTO_JOB_TIMEOUT", "120"))
 
-app = FastAPI(title="IDPhoto-Lite", version=__version__, docs_url=None, redoc_url=None)
+app = FastAPI(title="IDPhoto-Mini", version=__version__, docs_url=None, redoc_url=None)
 
 
 def _load_manifest() -> dict:

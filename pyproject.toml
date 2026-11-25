@@ -1,5 +1,5 @@
 [project]
-name = "idphoto-lite"
+name = "idphoto-mini"
 version = "0.1.0"
 description = "本地证件照制作工具（源码首版）：MODNet + MTCNN，纯本地图像处理"
 requires-python = ">=3.10"

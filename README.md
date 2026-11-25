@@ -1,4 +1,4 @@
-# IDPhoto-Lite
+# IDPhoto-Mini
 
 本地证件照制作工具（源码首版）：输入一张人像，输出常见尺寸与背景色的证件照。
 **只做本地图像处理**——不做云端人脸识别、身份验证或真实证件审核，图片不上传任何第三方服务。
@@ -20,7 +20,7 @@
 ## 安装
 
 ```powershell
-cd C:/Users/Doro/APP/repository/IDPhoto-Lite
+cd C:/Users/Doro/APP/repository/IDPhoto-Mini
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt

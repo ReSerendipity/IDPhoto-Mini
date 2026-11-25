@@ -1,4 +1,4 @@
-"""IDPhoto-Lite 异常体系：所有面向用户的错误都携带可展示的中文信息。"""
+"""IDPhoto-Mini 异常体系：所有面向用户的错误都携带可展示的中文信息。"""
 
 
 class IdPhotoError(Exception):

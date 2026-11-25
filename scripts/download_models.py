@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""下载 IDPhoto-Lite 所需模型权重到 weights/ 目录。
+"""下载 IDPhoto-Mini 所需模型权重到 weights/ 目录。
 
 默认只下载官方 MODNet ONNX（Apache-2.0）。不下载 hivision_modnet
 （上游未单独明示权重许可）。本脚本仅在用户主动执行时运行。
@@ -48,7 +48,7 @@ def download(url: str, dest: Path) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="下载 IDPhoto-Lite 模型权重")
+    parser = argparse.ArgumentParser(description="下载 IDPhoto-Mini 模型权重")
     parser.add_argument("--model", default="all", choices=["all", *MODELS.keys()])
     parser.add_argument("--dest", default=str(DEFAULT_DEST))
     parser.add_argument("--force", action="store_true")
