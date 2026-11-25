@@ -56,6 +56,7 @@
 
 - MUI2、`RequestExecutionLevel user`、`InstallDir "$LOCALAPPDATA\Programs\IDPhoto-Mini"`，无需管理员。
 - 单文件安装包：内嵌 `IDPhoto-Mini-Data.7z.001` 与独立 `7za.exe`（7z.exe 依赖 7z.dll，不可替代），解压到 `$INSTDIR`。
+- `7za.exe` 不纳入源码仓库；构建时通过 `-SevenZipStandalone <path>` 显式指定仓外工具路径（只读内嵌进 Setup）。
 - 快捷方式：桌面 + 开始菜单；卸载信息写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\IDPhoto-Mini`（DisplayName/DisplayVersion/UninstallString/EstimatedSize）。
 - 安装时创建 `%LOCALAPPDATA%\IDPhoto-Mini\{weights,data,logs}`，覆盖安装不清理。
 - 所有 MessageBox 均有 `IfSilent` 守卫：`/S` 静默安装不弹窗、不挂起。
