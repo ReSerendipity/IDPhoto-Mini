@@ -275,9 +275,9 @@ def main(argv=None) -> int:
                     "buttons_disabled_in_not_ready", "file_upload_preview",
                     "no_job_created"]
     else:
-        required = ["status_ready", "file_upload_preview", "real_job_started",
-                    "terminal_success", "result_visible", "download_nonempty",
-                    "artifact_valid"]
+        required = ["status_ready", "no_demo", "file_upload_preview",
+                    "real_job_started", "terminal_success", "result_visible",
+                    "download_nonempty", "artifact_valid"]
     ok = bool(error_msg == "") and all(checks[k] for k in required) and checks["screenshots_valid"] \
         and checks["no_third_party_requests"]
 
