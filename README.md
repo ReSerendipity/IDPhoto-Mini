@@ -55,7 +55,7 @@ python -m idphoto        # 默认 http://127.0.0.1:8765 ，仅监听本机
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/status` | 就绪状态、缺失权重、模型清单 |
+| GET | `/api/status` | 就绪状态、缺失权重、`weights_dir`/`data_dir`、模型清单 |
 | GET | `/api/presets` | 尺寸/底色预设 |
 | POST | `/api/detect` | 人脸检测 + 建议裁剪框；无脸/多脸/侧脸遮挡时返回 `quality.issues` 与中文提示，不返回 `crop_rect` |
 | POST | `/api/render` | 创建渲染任务（multipart，支持多文件），返回 `job_id`；参数错误前置 400 |
@@ -81,7 +81,27 @@ pytest
 批量、人脸边界与导出矩阵均使用 `tests/conftest.py` 的 fake 模型（真实权重不加载），
 合成图验证裁剪与导出，不依赖真实人像。
 
-本机已放置权重时，3 个 `NOT_READY` 用例按设计跳过（93 项收集 = 90 通过 + 3 跳过，0 失败）。
+本机已放置权重时，3 个 `NOT_READY` 用例按设计跳过（97 项收集 = 94 通过 + 3 跳过，0 失败）。
+`tests/test_desktop_version.py` 守护主仓与桌面壳三件套（`desktop/package.json`、
+`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`）版本一致。
+
+## 桌面版（Tauri v2 + NSIS 当前用户安装器）
+
+```powershell
+# 构建根默认 D:\R5Build\IDPhoto-Mini（cargo-target/runtime/staging/dist 全在 D 盘）
+.\scripts\build_desktop_bundle.ps1 `
+    -SevenZipStandalone 'C:\path\to\standalone\7za.exe'
+```
+
+- 产物：`dist\IDPhoto-Mini-Setup-v<version>.exe`、`IDPhoto-Mini-Data.7z.001..NNN`、
+  `SHA256SUMS`、`upload-list.json`。
+- 安装到 `%LOCALAPPDATA%\Programs\IDPhoto-Mini`（无需管理员），快捷方式写桌面与开始菜单，
+  卸载信息写 HKCU。
+- 安装态权重目录 `%LOCALAPPDATA%\IDPhoto-Mini\weights`，数据/日志同级的 `data`、`logs`；
+  安装器只带 CPU runtime（onnxruntime），**不带权重、不带 torch**，缺权重时 UI 明确 `NOT_READY`。
+- 静默安装/卸载：`IDPhoto-Mini-Setup-v<version>.exe /S`；静默卸载默认保留用户数据。
+- 发版契约（端口、启动入口、健康端点、staging/安装/卸载）见
+  [docs/RELEASE_PROFILE.md](docs/RELEASE_PROFILE.md)。
 
 ## 浏览器验收（准备阶段）
 
@@ -143,11 +163,14 @@ MTCNN 检出 1 张人脸；MODNet 抠图 alpha 均值 0.7352；单张总耗时�
 ## 目录结构
 
 ```
-idphoto/            核心包（sizes/imaging/models/pipeline/jobs/server）
+idphoto/            核心包（sizes/imaging/models/pipeline/jobs/server/paths）
 static/index.html  本地 Web 工作台（单页，无外部 CDN）
-scripts/           权重下载脚本、浏览器验收脚本
+scripts/           权重下载、浏览器验收、desktop_launch.py、staging/构建脚本
+scripts/installer/setup.nsi  NSIS 当前用户安装器
+desktop/           Tauri v2 桌面壳（加载页 + Python 进程管理 + 健康轮询）
 config/models.json 模型清单（URL/许可/档位）
 docs/MODELS.md     代码与权重许可逐项说明
 docs/FACE-BOUNDARIES.md 人脸边界与手动裁剪规则
+docs/RELEASE_PROFILE.md 发版档案（端口/入口/健康/安装契约）
 tests/             自动化测试
 ```

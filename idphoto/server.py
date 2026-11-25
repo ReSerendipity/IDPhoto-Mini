@@ -23,7 +23,8 @@ from .errors import (
 )
 from .imaging import assess_face_quality, compute_crop_rect, decode_image, make_thumbnail
 from .jobs import JOBS
-from .models import REPO_ROOT, ModelManager
+from .models import ModelManager
+from .paths import REPO_ROOT, ensure_data_dir
 from .pipeline import MAX_BATCH_FILES, MAX_FEATHER, run_job
 from .sizes import BACKGROUND_COLORS, MM_PRESETS, OFFICIAL_PRESETS_PX, normalize_hex, parse_size_spec
 
@@ -70,6 +71,7 @@ def status() -> dict:
         "ready": mgr.ready,
         "missing_weights": mgr.missing_weights(),
         "weights_dir": str(mgr.weights_dir),
+        "data_dir": str(ensure_data_dir()),
         "version": __version__,
         "models": MANIFEST.get("models", []),
         "avoided": MANIFEST.get("avoided", []),

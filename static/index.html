@@ -128,7 +128,8 @@ async function refreshStatus() {
     } else {
       badge.textContent = "NOT_READY · 权重缺失"; badge.className = "badge notready";
       banner.innerHTML = "<b>NOT_READY</b>：" + (s.missing_weights || []).join("、") +
-        " 未找到。请运行 <code>python scripts/download_models.py</code> 后刷新页面（详见 README 与 docs/MODELS.md）。" +
+        " 未找到。<br>模型放置目录：<code>" + (s.weights_dir || "weights/") + "</code>" +
+        "<br>源码模式可运行 <code>python scripts/download_models.py</code>；安装版请按 docs/MODELS.md 下载后放入上述目录，再重启应用。" +
         "当前仍可预览与手动裁剪，但无法输出成品。";
       banner.style.display = "block";
       $("renderBtn").disabled = true;
