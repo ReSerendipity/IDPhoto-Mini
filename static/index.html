@@ -119,6 +119,7 @@ async function refreshStatus() {
       badge.textContent = "READY · 模型已就绪"; badge.className = "badge ready";
       banner.style.display = "none";
       $("renderBtn").disabled = false;
+      $("detectBtn").disabled = false;
     } else {
       badge.textContent = "NOT_READY · 权重缺失"; badge.className = "badge notready";
       banner.innerHTML = "<b>NOT_READY</b>：" + (s.missing_weights || []).join("、") +
@@ -126,6 +127,7 @@ async function refreshStatus() {
         "当前仍可预览与手动裁剪，但无法输出成品。";
       banner.style.display = "block";
       $("renderBtn").disabled = true;
+      $("detectBtn").disabled = true;
     }
   } catch (e) { showMsg("无法连接本地服务：" + e, "err"); }
 }

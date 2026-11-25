@@ -17,7 +17,8 @@ from PIL import Image
 from .errors import FaceDetectionError, ModelNotReadyError, ModelRuntimeError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-WEIGHTS_DIR = REPO_ROOT / "weights"
+# 允许指向临时目录以启动 NOT_READY 开发模式，避免改动真实权重。
+WEIGHTS_DIR = Path(os.environ.get("IDPHOTO_WEIGHTS_DIR", REPO_ROOT / "weights"))
 MODNET_FILENAME = "modnet_photographic_portrait_matting.onnx"
 MODNET_INPUT_SIZE = 512
 
