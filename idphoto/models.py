@@ -145,6 +145,11 @@ class ModelManager:
         try:
             with self._lock:
                 boxes, landmarks = detector.detect(arr)
+        except ValueError as exc:
+            # mtcnn-runtime 的空检测会在内部 concatenate 空数组，等同无脸。
+            if "need at least one array to concatenate" not in str(exc):
+                raise FaceDetectionError(f"人脸检测运行失败：{exc}") from exc
+            return []
         except Exception as exc:  # noqa: BLE001
             raise FaceDetectionError(f"人脸检测运行失败：{exc}") from exc
 

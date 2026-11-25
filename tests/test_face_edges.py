@@ -14,6 +14,7 @@ from PIL import Image
 
 from idphoto.errors import FaceDetectionError
 from idphoto.imaging import assess_face_quality
+from idphoto.models import ModelManager
 from idphoto.pipeline import render_single
 from idphoto.server import app
 
@@ -89,6 +90,31 @@ def test_assess_face_quality_accepts_normal_face():
 
 def test_assess_face_quality_rejects_invalid_box():
     assert assess_face_quality([10, 10, 10, 100], None, 600, 800) == ["人脸框尺寸无效"]
+
+
+def test_detect_faces_maps_empty_numpy_failure_to_no_faces(monkeypatch):
+    class EmptyDetector:
+        def detect(self, image):
+            raise ValueError("need at least one array to concatenate")
+
+    manager = ModelManager()
+    monkeypatch.setattr(manager, "ensure_ready", lambda: None)
+    monkeypatch.setattr(manager, "_get_detector", lambda: EmptyDetector())
+
+    assert manager.detect_faces(Image.new("RGB", (32, 32))) == []
+
+
+def test_detect_faces_preserves_unexpected_value_errors(monkeypatch):
+    class BrokenDetector:
+        def detect(self, image):
+            raise ValueError("unexpected detector failure")
+
+    manager = ModelManager()
+    monkeypatch.setattr(manager, "ensure_ready", lambda: None)
+    monkeypatch.setattr(manager, "_get_detector", lambda: BrokenDetector())
+
+    with pytest.raises(FaceDetectionError, match="unexpected detector failure"):
+        manager.detect_faces(Image.new("RGB", (32, 32)))
 
 
 # ---------------------------------------------------------------- 检测接口提示
