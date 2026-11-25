@@ -15,6 +15,7 @@ from .sizes import hex_to_rgb, normalize_hex
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MIN_SIDE, MAX_SIDE = 64, 12000
+THUMB_MAX_SIDE = 160
 
 _MAGIC_PREFIXES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF8", b"BM")
 
@@ -84,6 +85,49 @@ def compute_crop_rect(
     top = y1 - top_pad_ratio * fh
     left = cx - crop_w / 2.0
     return (left, top, crop_w, crop_h)
+
+
+def assess_face_quality(box, landmarks, img_w: int, img_h: int) -> list[str]:
+    """判断检测框是否适合自动构图；返回空列表表示可自动裁剪。
+
+    只看几何与关键点是否可用，不做“美化”或置信度猜测：任何可疑情况都要求用户手动裁剪，
+    避免用不可靠的检测框静默产出错误证件照。
+    """
+
+    x1, y1, x2, y2 = (float(v) for v in box)
+    fw, fh = x2 - x1, y2 - y1
+    if fw <= 0 or fh <= 0:
+        return ["人脸框尺寸无效"]
+    issues: list[str] = []
+    ratio = fw / fh
+    if ratio < 0.55:
+        issues.append("人脸框过窄，疑似大角度侧脸")
+    elif ratio > 1.6:
+        issues.append("人脸框过宽，疑似侧脸或遮挡")
+    if fh < 0.06 * max(1, img_h):
+        issues.append("人脸在画面中过小，自动构图不可靠")
+    if x1 <= 1 or y1 <= 1 or x2 >= img_w - 1 or y2 >= img_h - 1:
+        issues.append("人脸框贴边，面部可能被裁切")
+    if landmarks is None or len(landmarks) < 5:
+        issues.append("未取得五官关键点，疑似遮挡或侧脸")
+    return issues
+
+
+def make_thumbnail(data: bytes, max_side: int = THUMB_MAX_SIDE, quality: int = 80) -> bytes:
+    """把结果字节流转成内联预览用的小 JPEG（RGBA 先压到白底）。"""
+
+    try:
+        im = Image.open(io.BytesIO(data))
+        im.load()
+    except Exception as exc:  # noqa: BLE001
+        raise InvalidInputError(f"结果缩略图生成失败：{exc}") from exc
+    rgba = im.convert("RGBA")
+    canvas = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+    rgb = Image.alpha_composite(canvas, rgba).convert("RGB")
+    rgb.thumbnail((int(max_side), int(max_side)), Image.LANCZOS)
+    buf = io.BytesIO()
+    rgb.save(buf, format="JPEG", quality=int(quality))
+    return buf.getvalue()
 
 
 def crop_with_padding(

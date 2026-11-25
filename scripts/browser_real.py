@@ -1,7 +1,7 @@
 """IDPhoto-Mini 浏览器真实链路验收脚本。
 
-阶段 A（--prepare-only）只验证 NOT_READY 页面语义，不触发任何推理；
-真实阶段通过页面控件上传、检测、制作、下载并校验产物。
+阶段 A（--prepare-only）只验证 NOT_READY 页面语义与批量/JPEG/自定义尺寸的准备条件，
+不触发任何推理；真实阶段通过页面控件上传、检测、制作、下载并校验产物与缩略预览。
 """
 
 from __future__ import annotations
@@ -37,7 +37,11 @@ def parse_args(argv=None):
         description="IDPhoto-Mini 浏览器验收（--prepare-only 只验证 NOT_READY 语义）"
     )
     parser.add_argument("--base-url", default=f"http://127.0.0.1:{DEFAULT_PORT}")
-    parser.add_argument("--input", default="results/real-20261124-223930/input.jpg")
+    parser.add_argument(
+        "--input",
+        default="results/real-20261124-223930/input.jpg",
+        help="真实阶段的人像样本；--prepare-only 可省略（脚本自造两张合成样本）",
+    )
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--timeout", type=float, default=900.0, help="秒；默认 900")
     parser.add_argument(
@@ -62,6 +66,23 @@ def validate_screenshot(path: Path, viewport: dict) -> dict:
     return {"file": path.name, "size": list(image.size), "stddev": round(stddev, 2), "ok": ok}
 
 
+def make_sample(path: Path, width: int = 600, height: int = 800) -> Path:
+    """准备阶段自造人像样本：不下载、不触发推理，只给页面 file input 用。"""
+
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGB", (width, height), (205, 205, 205))
+    d = ImageDraw.Draw(img)
+    d.ellipse([width * 0.30, height * 0.14, width * 0.70, height * 0.52], fill=(70, 70, 70))
+    d.polygon(
+        [(width * 0.18, height), (width * 0.22, height * 0.72),
+         (width * 0.78, height * 0.72), (width * 0.82, height)],
+        fill=(50, 50, 50),
+    )
+    img.save(path, format="PNG")
+    return path
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     base = args.base_url.rstrip("/")
@@ -69,7 +90,7 @@ def main(argv=None) -> int:
     host, port = parsed_base.hostname, parsed_base.port
 
     input_path = Path(args.input).expanduser().resolve()
-    if not input_path.is_file():
+    if not args.prepare_only and not input_path.is_file():
         print(f"[blocked] 样本不存在：{input_path}", file=sys.stderr)
         return 2
 
@@ -77,6 +98,19 @@ def main(argv=None) -> int:
     prefix = "browser-prep" if args.prepare_only else "browser-real"
     out_dir = Path(args.output_dir) if args.output_dir else Path("results") / f"{prefix}-{stamp}"
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    samples: list[Path] = []
+    if args.prepare_only:
+        sample_dir = out_dir / "samples"
+        sample_dir.mkdir(exist_ok=True)
+        samples = [
+            make_sample(sample_dir / "batch-01.png", 600, 800),
+            make_sample(sample_dir / "batch-02.png", 560, 720),
+        ]
+        input_path = samples[0]
+    if not input_path.is_file():
+        print(f"[blocked] 样本不存在：{input_path}", file=sys.stderr)
+        return 2
 
     try:
         from playwright.sync_api import sync_playwright
@@ -92,12 +126,20 @@ def main(argv=None) -> int:
         "file_upload_preview": False,
         "buttons_disabled_in_not_ready": False,
         "notready_banner_visible": False,
+        "batch_input_multiple": False,
+        "batch_two_files_selected": False,
+        "jpeg_option_present": False,
+        "jpeg_selection_effective": False,
+        "custom_size_inputs_present": False,
+        "custom_size_spec_effective": False,
         "no_job_created": False,
         "no_third_party_requests": False,
         "screenshots_valid": False,
         "real_job_started": False,
         "terminal_success": False,
         "result_visible": False,
+        "thumb_visible": False,
+        "zip_link_visible": False,
         "download_nonempty": False,
         "artifact_valid": False,
         "no_demo": False,
@@ -202,11 +244,40 @@ def main(argv=None) -> int:
 
         if args.prepare_only:
             shot("02-preview-notready.png")
+            # 批量：一次选 2 个文件，只载入预览，不创建任务
+            page.set_input_files("#fileInput", [str(p) for p in samples])
+            page.wait_for_function(
+                "document.getElementById('msg').textContent.indexOf('已载入 2 个文件') !== -1",
+                timeout=30_000,
+            )
+            checks["batch_two_files_selected"] = True
+            checks["batch_input_multiple"] = page.evaluate(
+                "document.getElementById('fileInput').multiple === true"
+            )
+            # JPEG 选项与其选中态
+            fmt_values = page.evaluate(
+                "[...document.getElementById('format').options].map(o => o.value)"
+            )
+            checks["jpeg_option_present"] = "jpeg" in fmt_values
+            page.select_option("#format", "jpeg")
+            checks["jpeg_selection_effective"] = page.input_value("#format") == "jpeg"
+            # 自定义像素尺寸输入与其换算结果
+            bounds = page.evaluate(
+                "(() => { const w = document.getElementById('customW'),"
+                " h = document.getElementById('customH');"
+                " return { w: !!w, h: !!h, min: w && w.min, max: w && w.max }; })()"
+            )
+            checks["custom_size_inputs_present"] = bool(
+                bounds["w"] and bounds["h"] and bounds["min"] == "16" and bounds["max"] == "8000"
+            )
+            page.fill("#customW", "300")
+            page.fill("#customH", "400")
+            checks["custom_size_spec_effective"] = page.evaluate("currentSizeSpec()") == "px:300x400"
+            shot("03-batch-options-notready.png")
             posts = [n for n in network if n["method"] == "POST"
                      and ("/api/render" in n["url"] or "/api/detect" in n["url"])]
-            checks["no_job_created"] = not posts
             job_stage = page.locator("#jobStage").inner_text().strip()
-            checks["no_job_created"] = checks["no_job_created"] and not job_stage
+            checks["no_job_created"] = (not posts) and not job_stage
         else:
             page.click("#detectBtn")
             page.wait_for_function(
@@ -225,6 +296,19 @@ def main(argv=None) -> int:
             checks["terminal_success"] = True
             page.wait_for_selector("#results a.dl", state="visible", timeout=60_000)
             checks["result_visible"] = True
+            page.wait_for_selector("#results img.thumb", state="visible", timeout=60_000)
+            page.wait_for_function(
+                "[...document.querySelectorAll('#results img.thumb')]"
+                ".every(i => i.complete && i.naturalWidth > 0)",
+                timeout=60_000,
+            )
+            checks["thumb_visible"] = page.evaluate(
+                "(() => { const i = document.querySelector('#results img.thumb');"
+                " return !!i && i.naturalWidth > 0; })()"
+            )
+            checks["zip_link_visible"] = page.evaluate(
+                "!!document.querySelector('#results .zipbar a.dl')"
+            )
             shot("03-done.png")
             with page.expect_download(timeout=60_000) as download_info:
                 page.click("#results a.dl")
@@ -265,19 +349,17 @@ def main(argv=None) -> int:
         ctx.close()
         browser.close()
 
-    ignore_network = {"status_ready", "status_not_ready", "no_demo"}
-    expected = [k for k in checks if k not in ignore_network]
     if args.prepare_only:
-        expected = [k for k in expected if k not in
-                    ("real_job_started", "terminal_success", "result_visible",
-                     "download_nonempty", "artifact_valid")]
         required = ["status_not_ready", "notready_banner_visible",
                     "buttons_disabled_in_not_ready", "file_upload_preview",
+                    "batch_input_multiple", "batch_two_files_selected",
+                    "jpeg_option_present", "jpeg_selection_effective",
+                    "custom_size_inputs_present", "custom_size_spec_effective",
                     "no_job_created"]
     else:
         required = ["status_ready", "no_demo", "file_upload_preview",
                     "real_job_started", "terminal_success", "result_visible",
-                    "download_nonempty", "artifact_valid"]
+                    "thumb_visible", "download_nonempty", "artifact_valid"]
     ok = bool(error_msg == "") and all(checks[k] for k in required) and checks["screenshots_valid"] \
         and checks["no_third_party_requests"]
 
@@ -291,6 +373,10 @@ def main(argv=None) -> int:
         "browser": {"channel": "msedge", "headless": True, "viewport": VIEWPORT},
         "input": {"path": str(input_path), "bytes": input_path.stat().st_size,
                   "sha256": sha256_file(input_path)},
+        "samples": [
+            {"path": str(p), "bytes": p.stat().st_size, "sha256": sha256_file(p)}
+            for p in samples
+        ],
         "checks": checks,
         "artifacts": artifacts,
         "screenshots": screenshots,

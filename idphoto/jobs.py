@@ -25,20 +25,27 @@ class Job:
     finished_at: float | None = None
 
     def to_public(self) -> dict:
+        oks = sum(1 for r in self.results if r["ok"])
         return {
             "job_id": self.id,
             "status": self.status,
             "stage": self.stage,
             "error": self.error,
+            "ok_count": oks,
+            "failed_count": len(self.results) - oks,
+            "finished_at": self.finished_at,
             "results": [
                 {
                     "filename": r["filename"],
                     "ok": r["ok"],
+                    "status": r.get("status", "ok" if r["ok"] else "failed"),
                     "error": r.get("error"),
                     "width": r.get("width"),
                     "height": r.get("height"),
                     "dpi": r.get("dpi"),
                     "format": r.get("format"),
+                    "source": r.get("source"),
+                    "padded": r.get("padded"),
                     "bytes": r.get("bytes_len"),
                 }
                 for r in self.results

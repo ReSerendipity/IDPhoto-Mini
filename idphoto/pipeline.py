@@ -6,6 +6,7 @@ import time
 
 from .errors import FaceDetectionError, IdPhotoError, InvalidInputError, JobCanceled
 from .imaging import (
+    assess_face_quality,
     compute_crop_rect,
     composite_on_color,
     crop_with_padding,
@@ -20,6 +21,7 @@ from .sizes import normalize_hex, parse_size_spec
 STAGES = ("验证输入", "人脸检测", "裁剪", "抠图", "背景替换", "导出")
 MAX_BATCH_FILES = 20
 MAX_TOTAL_RESULT_BYTES = 120 * 1024 * 1024
+MAX_FEATHER = 20.0
 
 
 def _check_cancel(job_id: str | None) -> None:
@@ -32,8 +34,14 @@ def _stage(job_id: str | None, name: str) -> None:
         JOBS.update(job_id, stage=name)
 
 
-def parse_manual_rect(rect, img_w: int, img_h: int) -> tuple[float, float, float, float]:
-    """把用户给出的 [x,y,w,h]（像素）收敛到图像范围内。"""
+def parse_manual_rect(
+    rect, img_w: int, img_h: int, strict: bool = False
+) -> tuple[float, float, float, float]:
+    """把用户给出的 [x,y,w,h]（像素）收敛到图像范围内。
+
+    strict=True 用于批量手动裁剪：框必须完整落在本图内，不做静默裁剪，
+    否则不同尺寸的图片会得到位置错位的成品。
+    """
 
     if not isinstance(rect, (list, tuple)) or len(rect) != 4:
         raise InvalidInputError("手动裁剪参数应为 [x,y,w,h]（像素）")
@@ -43,6 +51,11 @@ def parse_manual_rect(rect, img_w: int, img_h: int) -> tuple[float, float, float
         raise InvalidInputError("手动裁剪数值必须是数字") from exc
     if w <= 0 or h <= 0:
         raise InvalidInputError("手动裁剪的宽高必须为正")
+    if strict and (x < 0 or y < 0 or x + w > img_w or y + h > img_h):
+        raise InvalidInputError(
+            f"手动裁剪框超出图像范围（{img_w}×{img_h}px）；批量手动模式要求各图与首图同尺寸，"
+            "请改用自动模式或单张处理"
+        )
     x = min(max(x, 0.0), float(img_w - 1))
     y = min(max(y, 0.0), float(img_h - 1))
     w = min(w, float(img_w) - x)
@@ -62,6 +75,8 @@ def render_single(file_bytes: bytes, filename: str, params: dict, job_id: str | 
         feather = float(params.get("feather", 0) or 0)
     except (TypeError, ValueError) as exc:
         raise InvalidInputError("边缘柔化半径必须是数字") from exc
+    if not (0.0 <= feather <= MAX_FEATHER):
+        raise InvalidInputError(f"边缘柔化半径需在 0-{MAX_FEATHER:g}px 之间")
     mode = str(params.get("mode", "auto"))
     if mode not in ("auto", "manual"):
         raise InvalidInputError("模式只能是 auto 或 manual")
@@ -75,15 +90,29 @@ def render_single(file_bytes: bytes, filename: str, params: dict, job_id: str | 
         _check_cancel(job_id)
         faces = ModelManager().detect_faces(img)
         if len(faces) != 1:
+            detail = "未检测到人脸" if not faces else f"检测到 {len(faces)} 张人脸"
             raise FaceDetectionError(
-                f"检测到 {len(faces)} 张人脸，无法自动制作证件照；"
+                f"{filename}：{detail}，无法自动制作证件照；"
+                "请在预览图中改用「手动裁剪」圈出人像后重试。"
+            )
+        issues = assess_face_quality(
+            faces[0]["box"], faces[0].get("landmarks"), img.width, img.height
+        )
+        if issues:
+            raise FaceDetectionError(
+                f"{filename}：人脸检测结果无法可靠自动构图（{'；'.join(issues)}）；"
                 "请在预览图中改用「手动裁剪」圈出人像后重试。"
             )
         rect = compute_crop_rect(
             img.width, img.height, faces[0]["box"], (size.width_px, size.height_px)
         )
     else:
-        rect = parse_manual_rect(params.get("crop_rect"), img.width, img.height)
+        rect = parse_manual_rect(
+            params.get("crop_rect"),
+            img.width,
+            img.height,
+            strict=bool(params.get("strict_manual_bounds")),
+        )
 
     _stage(job_id, "裁剪")
     _check_cancel(job_id)
@@ -118,6 +147,11 @@ def render_single(file_bytes: bytes, filename: str, params: dict, job_id: str | 
 def run_job(files: list[tuple[str, bytes]], params: dict, job_id: str) -> None:
     """批量任务执行体（在线程池里跑）；结果写入任务注册表。"""
 
+    params = dict(params)
+    if str(params.get("mode", "auto")) == "manual" and len(files) > 1:
+        # 手动框是首图的像素坐标，批量时要求各图同尺寸；不做静默收敛。
+        params["strict_manual_bounds"] = True
+
     JOBS.update(job_id, status="running", stage="排队")
     results: list[dict] = []
     total = 0
@@ -133,6 +167,7 @@ def run_job(files: list[tuple[str, bytes]], params: dict, job_id: str) -> None:
                     {
                         "filename": name,
                         "ok": True,
+                        "status": "ok",
                         "bytes_len": len(r["bytes"]),
                         "width": r["width"],
                         "height": r["height"],
@@ -144,7 +179,10 @@ def run_job(files: list[tuple[str, bytes]], params: dict, job_id: str) -> None:
                     }
                 )
             except IdPhotoError as exc:
-                results.append({"filename": name, "ok": False, "error": str(exc)})
+                # 单个文件失败不影响本任务已成功的结果；失败原因逐条保留。
+                results.append(
+                    {"filename": name, "ok": False, "status": "failed", "error": str(exc)}
+                )
         if JOBS.is_canceled(job_id):
             raise JobCanceled("任务已被取消")
         JOBS.update(job_id, status="done", results=results, stage="完成", finished_at=time.time())

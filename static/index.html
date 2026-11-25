@@ -46,9 +46,14 @@
   #msg.info { display:block; background:#eff6ff; color:#1e40af; border:1px solid #bfdbfe; }
   #jobStage { font-size:12px; color:var(--muted); min-height:16px; margin-top:8px; }
   #results { margin-top:10px; display:none; }
-  #results .item { display:flex; justify-content:space-between; align-items:center; gap:8px;
+  #results .zipbar { margin-bottom:10px; }
+  #results .item { display:flex; justify-content:space-between; align-items:center; gap:10px;
       border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin-bottom:8px; font-size:13px; }
+  #results .item.ok { border-color:#bbf7d0; }
   #results .item.bad { border-color:#fecaca; background:#fef2f2; }
+  #results .thumb { width:54px; height:54px; object-fit:cover; flex:0 0 auto;
+      border:1px solid var(--line); border-radius:6px; background:#f3f4f6; }
+  #results .fname { flex:1 1 auto; min-width:0; word-break:break-all; }
   .meta { color:var(--muted); font-size:11px; }
   a.dl { color:var(--accent); font-weight:600; text-decoration:none; white-space:nowrap; }
 </style>
@@ -218,7 +223,10 @@ function handleFiles(fileList) {
     draw();
   };
   img.src = url;
-  showMsg(`已载入 ${state.files.length} 个文件（预览首张：${f.name}）。`, "info");
+  const batchNote = state.files.length > 1
+    ? "批量将套用同一组参数；手动裁剪按像素坐标应用，要求各图与首图同尺寸。"
+    : "";
+  showMsg(`已载入 ${state.files.length} 个文件（预览首张：${f.name}）。${batchNote}`, "info");
 }
 $("drop").addEventListener("click", () => $("fileInput").click());
 $("fileInput").addEventListener("change", (e) => handleFiles(e.target.files));
@@ -306,14 +314,46 @@ function pollJob() {
 function showResults(j) {
   const oks = j.results.filter(x => x.ok), bads = j.results.filter(x => !x.ok);
   let html = "";
-  if (oks.length > 1) html += `<a class="dl" href="/api/jobs/${j.job_id}/download">打包下载全部（${oks.length} 张 ZIP）</a>`;
+  if (oks.length > 1) {
+    html += `<div class="zipbar"><a class="dl zip-dl" href="/api/jobs/${j.job_id}/download" data-job="${j.job_id}" data-count="${oks.length}">打包下载全部（${oks.length} 张 ZIP）</a></div>`;
+  }
   html += j.results.map((x, i) => x.ok
-    ? `<div class="item"><span>${x.filename}<br /><span class="meta">${x.width}×${x.height}px · ${x.dpi}DPI · ${x.format.toUpperCase()} · ${(x.bytes / 1024).toFixed(0)}KB</span></span><a class="dl" href="/api/jobs/${j.job_id}/download?index=${i}">下载</a></div>`
-    : `<div class="item bad"><span>${x.filename}<br /><span class="meta">${x.error}</span></span></div>`).join("");
+    ? `<div class="item ok">
+         <img class="thumb" loading="lazy" alt="结果预览" src="/api/jobs/${j.job_id}/thumb?index=${i}"
+              onerror="this.style.display='none'" />
+         <span class="fname">${esc(x.filename)}<br /><span class="meta">成功 · ${x.width}×${x.height}px · ${x.dpi}DPI · ${String(x.format).toUpperCase()} · ${Math.round((x.bytes || 0) / 1024)}KB</span></span>
+         <a class="dl" href="/api/jobs/${j.job_id}/download?index=${i}">下载</a>
+       </div>`
+    : `<div class="item bad"><span class="fname">${esc(x.filename)}<br /><span class="meta">失败 · ${esc(x.error || "未知错误")}</span></span></div>`).join("");
   const box = $("results");
   box.innerHTML = html; box.style.display = "block";
+  const zipLink = box.querySelector(".zip-dl");
+  if (zipLink) zipLink.addEventListener("click", downloadZip);
   $("jobStage").textContent = `完成：成功 ${oks.length}，失败 ${bads.length}`;
   showMsg(bads.length ? `完成，其中 ${bads.length} 个文件失败（见列表）。` : "制作完成，可下载结果。", bads.length ? "err" : "info");
+}
+async function downloadZip(ev) {
+  // 直接跳转 ZIP 地址会被浏览器下载保护拦成 204；改用 inline 流 + blob 下载。
+  ev.preventDefault();
+  const link = ev.currentTarget;
+  const count = link.dataset.count || "";
+  try {
+    const url = new URL(link.href, location.href);
+    url.searchParams.set("inline", "1");
+    const r = await fetch(url);
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      return showMsg(j.error?.message || "打包下载失败", "err");
+    }
+    const blob = await r.blob();
+    if (!blob.size) return showMsg("打包下载返回空内容，请重试。", "err");
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objUrl;
+    a.download = `idphoto_batch_${count}.zip`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 10_000);
+  } catch (e) { showMsg("打包下载异常：" + e, "err"); }
 }
 $("cancelBtn").addEventListener("click", async () => {
   if (!state.jobId) return;
@@ -323,6 +363,10 @@ $("cancelBtn").addEventListener("click", async () => {
 });
 
 /* ---------------- 工具 ---------------- */
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
 function showMsg(text, kind) { const m = $("msg"); m.textContent = text; m.className = kind; }
 function setBusy(b) { $("detectBtn").disabled = b; }
 

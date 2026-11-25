@@ -21,11 +21,11 @@ from .errors import (
     JobCanceled,
     ModelNotReadyError,
 )
-from .imaging import compute_crop_rect, decode_image
+from .imaging import assess_face_quality, compute_crop_rect, decode_image, make_thumbnail
 from .jobs import JOBS
 from .models import REPO_ROOT, ModelManager
-from .pipeline import MAX_BATCH_FILES, run_job
-from .sizes import BACKGROUND_COLORS, MM_PRESETS, OFFICIAL_PRESETS_PX, parse_size_spec
+from .pipeline import MAX_BATCH_FILES, MAX_FEATHER, run_job
+from .sizes import BACKGROUND_COLORS, MM_PRESETS, OFFICIAL_PRESETS_PX, normalize_hex, parse_size_spec
 
 STATIC_DIR = REPO_ROOT / "static"
 CONFIG_PATH = REPO_ROOT / "config" / "models.json"
@@ -91,7 +91,7 @@ async def detect(
     size_spec: str = Form("preset:一寸"),
     dpi: int = Form(300),
 ) -> JSONResponse | dict:
-    """检测人脸并给出建议裁剪框；无脸时返回明确提示（不静默失败）。"""
+    """检测人脸并给出建议裁剪框；无脸/多脸/不可靠框时返回明确提示（不静默失败）。"""
 
     data = await file.read()
     try:
@@ -102,13 +102,27 @@ async def detect(
             "faces": len(faces),
             "image_size": [img.width, img.height],
             "target": {"width": size.width_px, "height": size.height_px, "dpi": size.dpi},
+            "quality": {"issues": []},
         }
         if len(faces) == 1:
-            payload["face"] = faces[0]
-            payload["crop_rect"] = compute_crop_rect(
-                img.width, img.height, faces[0]["box"], (size.width_px, size.height_px)
+            face = faces[0]
+            issues = assess_face_quality(face["box"], face.get("landmarks"), img.width, img.height)
+            payload["face"] = face
+            payload["quality"] = {"issues": issues}
+            if issues:
+                payload["message"] = (
+                    "检测到 1 张人脸，但无法可靠自动构图：" + "；".join(issues)
+                    + "。请在预览中使用「手动裁剪」圈出人像区域。"
+                )
+            else:
+                payload["crop_rect"] = compute_crop_rect(
+                    img.width, img.height, face["box"], (size.width_px, size.height_px)
+                )
+                payload["message"] = ""
+        elif not faces:
+            payload["message"] = (
+                "未检测到人脸，无法自动定位；请在预览中使用「手动裁剪」圈出人像区域。"
             )
-            payload["message"] = ""
         else:
             payload["message"] = (
                 f"检测到 {len(faces)} 张人脸，无法自动定位；"
@@ -142,6 +156,21 @@ async def render(
     if len(files) > MAX_BATCH_FILES:
         return _err(400, "INVALID_INPUT", f"单次最多 {MAX_BATCH_FILES} 个文件")
 
+    # 渲染参数前置校验：参数错误直接 400，避免每个文件重复失败。
+    fmt = str(format).strip().lower()
+    if fmt not in ("png", "jpg", "jpeg"):
+        return _err(400, "INVALID_INPUT", "导出格式仅支持 png 或 jpeg")
+    if mode not in ("auto", "manual"):
+        return _err(400, "INVALID_INPUT", "模式只能是 auto 或 manual")
+    try:
+        parse_size_spec(size_spec, dpi)
+        normalize_hex(bg_color)
+        feather_v = float(feather)
+    except (IdPhotoError, TypeError, ValueError) as exc:
+        return _err(400, "INVALID_INPUT", f"渲染参数不合法：{exc}")
+    if not (0.0 <= feather_v <= MAX_FEATHER):
+        return _err(400, "INVALID_INPUT", f"边缘柔化半径需在 0-{MAX_FEATHER:g}px 之间")
+
     rect = None
     if mode == "manual":
         try:
@@ -155,10 +184,10 @@ async def render(
         "size_spec": size_spec,
         "dpi": dpi,
         "bg_color": bg_color,
-        "format": format,
+        "format": fmt,
         "mode": mode,
         "crop_rect": rect,
-        "feather": feather,
+        "feather": feather_v,
     }
 
     datas: list[tuple[str, bytes]] = []
@@ -214,33 +243,87 @@ def job_cancel(job_id: str) -> JSONResponse | dict:
 
 
 @app.get("/api/jobs/{job_id}/download", response_model=None)
-def job_download(job_id: str, index: int = 0) -> JSONResponse | Response:
+def job_download(job_id: str, index: int | None = None, inline: bool = False) -> JSONResponse | Response:
+    """下载结果：不带 index 时单张直出、多张打包 ZIP；带 index 时按结果序号取单张。
+
+    inline=True 只给页面内 fetch 用：不写 attachment，避免浏览器下载保护把 ZIP 响应拦成 204。
+    """
+
     job = JOBS.get(job_id)
     if job is None:
         return _err(404, "NOT_FOUND", "任务不存在")
     if job.status != "done":
         return _err(409, "NOT_DONE", f"任务尚未完成（当前 {job.status}）")
+
+    if index is not None:
+        if index < 0 or index >= len(job.results):
+            return _err(404, "NOT_FOUND", f"结果序号 {index} 不存在（共 {len(job.results)} 个）")
+        r = job.results[index]
+        if not r.get("ok"):
+            return _err(
+                409,
+                "RESULT_FAILED",
+                f"第 {index} 个文件「{r.get('filename')}」处理失败：{r.get('error')}",
+            )
+        return _file_response(r)
+
     ok_results = [r for r in job.results if r.get("ok")]
     if not ok_results:
         return _err(400, "NO_SUCCESS", "本任务没有成功结果可下载")
-
     if len(ok_results) == 1:
-        r = ok_results[0]
-        return _file_response(r, index_override=0)
-
-    if index > 0:
-        return _file_response(ok_results[index], index_override=index)
+        return _file_response(ok_results[0])
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for i, r in enumerate(ok_results):
-            zf.writestr(_safe_name(r, i), r["data"])
+        for name, data in _zip_entries(ok_results):
+            zf.writestr(name, data)
     buf.seek(0)
-    return Response(
-        content=buf.getvalue(),
-        media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="idphoto_batch.zip"'},
-    )
+    headers = {"X-IDPhoto-Count": str(len(ok_results))}
+    media = "application/octet-stream" if inline else "application/zip"
+    if not inline:
+        headers["Content-Disposition"] = (
+            f'attachment; filename="idphoto_batch_{len(ok_results)}.zip"'
+        )
+    return Response(content=buf.getvalue(), media_type=media, headers=headers)
+
+
+@app.get("/api/jobs/{job_id}/thumb", response_model=None)
+def job_thumb(job_id: str, index: int = 0) -> JSONResponse | Response:
+    """结果内联预览：返回最长边 ≤160px 的 JPEG 缩略图。"""
+
+    job = JOBS.get(job_id)
+    if job is None:
+        return _err(404, "NOT_FOUND", "任务不存在")
+    if job.status != "done":
+        return _err(409, "NOT_DONE", f"任务尚未完成（当前 {job.status}）")
+    if index < 0 or index >= len(job.results):
+        return _err(404, "NOT_FOUND", f"结果序号 {index} 不存在（共 {len(job.results)} 个）")
+    r = job.results[index]
+    if not r.get("ok"):
+        return _err(409, "RESULT_FAILED", f"第 {index} 个文件处理失败，无缩略图")
+    try:
+        data = make_thumbnail(r["data"])
+    except IdPhotoError as exc:
+        return _map_error(exc)
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+def _zip_entries(ok_results: list[dict]) -> list[tuple[str, bytes]]:
+    """生成 ZIP 条目名；同名文件自动加序号，避免互相覆盖。"""
+
+    used: set[str] = set()
+    entries: list[tuple[str, bytes]] = []
+    for i, r in enumerate(ok_results):
+        name = _safe_name(r, i)
+        if name.lower() in used:
+            stem, suffix = Path(name).stem, Path(name).suffix
+            n = 2
+            while f"{stem}_{n}{suffix}".lower() in used:
+                n += 1
+            name = f"{stem}_{n}{suffix}"
+        used.add(name.lower())
+        entries.append((name, r["data"]))
+    return entries
 
 
 def _safe_name(r: dict, index: int) -> str:
@@ -249,8 +332,7 @@ def _safe_name(r: dict, index: int) -> str:
     return f"{stem}_{r.get('width')}x{r.get('height')}_{r.get('dpi')}dpi.{ext}"
 
 
-def _file_response(r: dict, index_override: int) -> Response:
-    del index_override
+def _file_response(r: dict) -> Response:
     ext = "png" if r.get("format", "png") == "png" else "jpg"
     media = "image/png" if ext == "png" else "image/jpeg"
     return Response(
@@ -258,5 +340,6 @@ def _file_response(r: dict, index_override: int) -> Response:
         media_type=media,
         headers={
             "Content-Disposition": f'attachment; filename="{_safe_name(r, 0)}"',
+            "X-IDPhoto-Format": ext,
         },
     )

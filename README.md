@@ -13,9 +13,10 @@
 1. 导入本地人像，预览人脸区域与建议裁剪框（检测失败可手动裁剪）。
 2. 预设一寸/二寸等常见尺寸（取自官方公开预设），支持自定义像素与 DPI、毫米换算。
 3. 白/蓝/红/黑/深蓝/浅灰背景替换，纯色填充 + 可选边缘柔化。
-4. 单人输出、批量同背景处理（≤20 张）、PNG/JPEG 导出并写入 DPI 元数据。
-5. 人脸检测失败时明确提示手动裁剪，绝不静默输出错误照片。
-6. 无权重时服务照常启动，但 UI 明确显示 `NOT_READY`，渲染接口返回 503。
+4. 单个或批量（≤20 张）同参数处理：逐文件状态、部分失败不影响已成功结果，多张结果打包 ZIP，也可按序号单张下载。
+5. 结果区展示内联缩略预览（首张成功产物必显示），保留下载链接与尺寸/DPI/格式/体积元信息。
+6. 人脸检测失败时明确提示手动裁剪，绝不静默输出错误照片：无脸、多脸、贴边裁切、大角度侧脸/遮挡（无可信关键点）都会拒绝自动构图。
+7. 无权重时服务照常启动，但 UI 明确显示 `NOT_READY`，渲染接口返回 503。批量手动裁剪要求各图与首图同尺寸，否则逐文件明确报错。
 
 ## 安装
 
@@ -56,13 +57,15 @@ python -m idphoto        # 默认 http://127.0.0.1:8765 ，仅监听本机
 |---|---|---|
 | GET | `/api/status` | 就绪状态、缺失权重、模型清单 |
 | GET | `/api/presets` | 尺寸/底色预设 |
-| POST | `/api/detect` | 人脸检测 + 建议裁剪框（无脸返回中文提示） |
-| POST | `/api/render` | 创建渲染任务（multipart，支持多文件），返回 `job_id` |
-| GET | `/api/jobs/{id}` | 任务状态/阶段/逐文件结果 |
+| POST | `/api/detect` | 人脸检测 + 建议裁剪框；无脸/多脸/侧脸遮挡时返回 `quality.issues` 与中文提示，不返回 `crop_rect` |
+| POST | `/api/render` | 创建渲染任务（multipart，支持多文件），返回 `job_id`；参数错误前置 400 |
+| GET | `/api/jobs/{id}` | 任务状态/阶段/逐文件结果（`status`、`ok_count`、`failed_count`） |
 | POST | `/api/jobs/{id}/cancel` | 取消任务 |
-| GET | `/api/jobs/{id}/download` | 下载结果（单张直出，多张打包 ZIP） |
+| GET | `/api/jobs/{id}/download` | 不带 `index`：单张直出、多张打包 ZIP；`?index=N`：按结果序号下载单张（失败序号 409 `RESULT_FAILED`）；`?inline=1`：页面 fetch 用无 attachment ZIP 流（Chromium 会把 attachment ZIP 拦成 204） |
+| GET | `/api/jobs/{id}/thumb` | `?index=N`：结果内联预览（最长边 ≤160px 的 JPEG） |
 
-错误格式统一为 `{"error": {"code": "...", "message": "中文说明"}}`。
+错误格式统一为 `{"error": {"code": "...", "message": "中文说明"}}`。人脸边界规则见
+[docs/FACE-BOUNDARIES.md](docs/FACE-BOUNDARIES.md)。
 
 ## 测试
 
@@ -70,11 +73,29 @@ python -m idphoto        # 默认 http://127.0.0.1:8765 ，仅监听本机
 pytest
 ```
 
-覆盖：尺寸/DPI 计算、裁剪边界与补边、背景合成与边缘柔化、PNG/JPEG DPI 元数据、
-输入校验（坏文件/超限）、API 的 `NOT_READY`/无效输入/预设查询。
+覆盖：尺寸/DPI/毫米换算、裁剪边界与补边、背景合成与边缘柔化、PNG/JPEG DPI 元数据、
+输入校验（坏文件/超限）、API 的 `NOT_READY`/无效输入/预设查询；批量 ZIP 与逐文件下载、
+同名去重、部分失败保留成功结果、缩略图端点；JPEG/自定义像素/DPI/底色/feather 组合矩阵；
+无脸/多脸/侧脸/遮挡的 mock 检测拒绝与手动裁剪兜底。
+
+批量、人脸边界与导出矩阵均使用 `tests/conftest.py` 的 fake 模型（真实权重不加载），
 合成图验证裁剪与导出，不依赖真实人像。
 
-本机已放置权重时，3 个 `NOT_READY` 用例按设计跳过（41 项收集 = 38 通过 + 3 跳过，0 失败）。
+本机已放置权重时，3 个 `NOT_READY` 用例按设计跳过（93 项收集 = 90 通过 + 3 跳过，0 失败）。
+
+## 浏览器验收（准备阶段）
+
+```powershell
+# 用一个不含权重的目录启动 NOT_READY 开发模式（不触碰真实权重）
+$env:IDPHOTO_WEIGHTS_DIR = "D:\tmp\idphoto-notready"
+python -m uvicorn idphoto.server:app --host 127.0.0.1 --port 8871
+# 另一个终端（需要 playwright + 系统 Edge）
+python scripts/browser_real.py --base-url http://127.0.0.1:8871 --prepare-only
+```
+
+准备阶段断言：NOT_READY 横幅与按钮禁用、单图预览、批量选择 2 图（`multiple` 生效）、
+JPEG 选项可选中、自定义像素 300×400 生效、全程不产生 `/api/render`/`/api/detect` POST。
+真实阶段额外校验下载产物 295×413/300DPI 与结果缩略图可见。
 
 ## 真实推理验证
 
@@ -110,11 +131,13 @@ MTCNN 检出 1 张人脸；MODNet 抠图 alpha 均值 0.7352；单张总耗时�
 
 ## 已知限制（首版）
 
-- 无人脸旋转对齐；侧脸/大角度倾斜效果受限。
+- 无人脸旋转对齐；侧脸/大角度倾斜不做自动构图，直接转手动裁剪。
 - 抠图仅 MODNet；对纯色换底场景未使用 `hivision_modnet`（许可原因）。
 - 任务结果保存在进程内存，服务重启即清空。
-- 真实推理已在单张公有领域人像上跑通自动链路；批量多张、其他底色/柔化参数组合、手动裁剪
-  与服务侧 JPEG 导出等路径仅由单元测试覆盖，未做系统性真机回归。
+- 真实推理已在单张公有领域人像上跑通自动链路；批量多张、JPEG/自定义像素/DPI/多底色/
+  feather 组合、部分失败与缩略图均由 fake 模型的自动化测试覆盖（R5-A），未做真实模型批量回归。
+- 人脸边界（无脸/多脸/侧脸/遮挡/贴边）只用 mock 检测结果验证了拒绝与手动兜底，
+  真实 MTCNN 在这些场景下的检出表现待 R5-B 串行回归。
 - MTCNN 在低分辨率/强噪点老照片上依赖默认阈值；漏检时按设计转「手动裁剪」，不会伪造结果。
 
 ## 目录结构
@@ -122,8 +145,9 @@ MTCNN 检出 1 张人脸；MODNet 抠图 alpha 均值 0.7352；单张总耗时�
 ```
 idphoto/            核心包（sizes/imaging/models/pipeline/jobs/server）
 static/index.html  本地 Web 工作台（单页，无外部 CDN）
-scripts/           权重下载脚本
+scripts/           权重下载脚本、浏览器验收脚本
 config/models.json 模型清单（URL/许可/档位）
 docs/MODELS.md     代码与权重许可逐项说明
+docs/FACE-BOUNDARIES.md 人脸边界与手动裁剪规则
 tests/             自动化测试
 ```
