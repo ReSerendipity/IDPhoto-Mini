@@ -36,8 +36,12 @@ class RemoteError(RuntimeError):
 
 def discover_server(explicit: str | None = None) -> str:
     for candidate in (explicit, os.environ.get("IDPHOTO_CLI_SERVER", ""), read_port()):
-        if candidate:
-            return str(candidate).rstrip("/")
+        if not candidate:
+            continue
+        # 端口文件里是纯数字，需补全为本机 HTTP 地址。
+        if isinstance(candidate, int) or str(candidate).isdigit():
+            return f"http://127.0.0.1:{candidate}"
+        return str(candidate).rstrip("/")
     raise RemoteError("未指定服务地址，且端口文件不存在", "UNAVAILABLE")
 
 
@@ -265,6 +269,7 @@ def jobs_download(base_url: str, job_id: str, output_dir: str, index: int | None
     if not output_dir or not str(output_dir).strip():
         raise InvalidInputError("输出目录不能为空")
     out_dir.mkdir(parents=True, exist_ok=True)
+    info = jobs_show(base_url, job_id)
     with _client(base_url) as client:
         try:
             headers = _csrf_headers(client.get("/api/status"))
@@ -275,7 +280,11 @@ def jobs_download(base_url: str, job_id: str, output_dir: str, index: int | None
             raise RemoteError(f"下载任务结果失败：{exc}", "UNAVAILABLE") from exc
     if response.status_code >= 400:
         raise RemoteError(f"下载任务结果 HTTP {response.status_code}", _reason_for(response.status_code))
-    name = f"{job_id}_{index}.bin" if index is not None else f"{job_id}.zip"
+    if index is not None:
+        name = f"{job_id}_{index}.bin"
+    else:
+        oks = [r for r in (info.get("results") or []) if r.get("ok")]
+        name = core.safe_name(oks[0], 0) if len(oks) == 1 else f"{job_id}.zip"
     dest = out_dir / name
     dest.write_bytes(response.content)
     return {"job_id": job_id, "mode": "remote", "output": str(dest.resolve()), "bytes": dest.stat().st_size}

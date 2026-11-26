@@ -356,6 +356,11 @@ def _main_impl(raw: list[str], as_json: bool, server: str | None, no_remote: boo
 
 
 def main(argv: list[str] | None = None) -> int:
+    import logging
+
+    if not logging.getLogger().handlers:
+        logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s",
+                            stream=sys.stderr)
     raw = list(sys.argv[1:] if argv is None else argv)
     try:
         raw, as_json, no_remote, server = preextract(raw)
