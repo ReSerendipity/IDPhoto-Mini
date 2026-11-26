@@ -376,6 +376,8 @@ if ($SkipInstaller) {
     if (-not $makensis) { throw '未找到 makensis（NSIS 3.x）' }
     $icon = Join-Path $Root 'desktop\src-tauri\icons\icon.ico'
     $nsi = Join-Path $PSScriptRoot 'installer\setup.nsi'
+    $shim = Join-Path $PSScriptRoot 'installer\idphoto.cmd'
+    if (-not (Test-Path -LiteralPath $shim)) { throw "缺少 CLI shim：$shim" }
     if (-not (Test-Path -LiteralPath $nsi)) { throw "缺少 $nsi" }
 
     $out = & $makensis `

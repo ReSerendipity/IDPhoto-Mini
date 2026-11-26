@@ -4,6 +4,12 @@
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "StrFunc.nsh"
+; CLI global command: PATH add/remove needs string search/replace.
+; Install and uninstall functions must use separate StrFunc bindings.
+${Using:StrFunc} StrStr
+${Using:StrFunc} UnStrStr
+${Using:StrFunc} UnStrRep
 
 !define APP_NAME "IDPhoto-Mini"
 !define APP_DISPLAY_NAME "IDPhoto-Mini 证件照工作台"
@@ -47,6 +53,75 @@ BrandingText "${APP_NAME}"
 Var StartMenuFolder
 Var TOOLSDIR
 Var KEEP_DATA
+
+; ---------- CLI global command: append $INSTDIR to HKCU PATH (idempotent) ----------
+Function AddToUserPath
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  ReadRegStr $1 HKCU "Environment" "Path"
+  ; 全包围匹配：只在独立条目不存在时追加，避免误判 C:\IDPhoto-Mini-Extra。
+  StrCpy $0 ";$1;"
+  ${StrStr} $2 "$0" ";$INSTDIR;"
+  ${If} $2 == ""
+    ${If} $1 == ""
+      StrCpy $1 "$INSTDIR"
+    ${Else}
+      StrCpy $3 "$1" 1 -1
+      ${If} $3 == ";"
+        StrCpy $1 "$1$INSTDIR"
+      ${Else}
+        StrCpy $1 "$1;$INSTDIR"
+      ${EndIf}
+    ${EndIf}
+    WriteRegExpandStr HKCU "Environment" "Path" "$1"
+    SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
+    DetailPrint "已将 CLI 命令目录加入当前用户 PATH: $INSTDIR"
+  ${Else}
+    DetailPrint "CLI 命令目录已在当前用户 PATH 中，跳过"
+  ${EndIf}
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; ---------- Uninstall: remove only the exact $INSTDIR PATH entry ----------
+Function un.RemoveFromUserPath
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  ReadRegStr $1 HKCU "Environment" "Path"
+  StrCpy $0 ";$1;"
+  ${UnStrStr} $2 "$0" ";$INSTDIR;"
+  ${IfNot} $2 == ""
+    ${UnStrRep} $0 "$0" ";$INSTDIR;" ";"
+    un.idphoto_collapse_semis:
+      ${UnStrRep} $3 "$0" ";;" ";"
+      StrCpy $0 "$3"
+      ${UnStrStr} $2 "$0" ";;"
+      ${IfNot} $2 == ""
+        Goto un.idphoto_collapse_semis
+      ${EndIf}
+    StrCpy $3 "$0" 1
+    ${If} $3 == ";"
+      StrCpy $0 "$0" "" 1
+    ${EndIf}
+    StrCpy $3 "$0" 1 -1
+    ${If} $3 == ";"
+      StrCpy $0 "$0" -1
+    ${EndIf}
+    WriteRegExpandStr HKCU "Environment" "Path" "$0"
+    SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
+    DetailPrint "已从当前用户 PATH 移除 CLI 命令目录: $INSTDIR"
+  ${EndIf}
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
 
 ; ---------- 终止运行中的壳与 Python 子进程 ----------
 !macro KillRunning
@@ -123,10 +198,17 @@ Section "${APP_DISPLAY_NAME}" SEC_APP
   CreateDirectory "${USER_DATA_DIR}\data"
   CreateDirectory "${USER_DATA_DIR}\logs"
 
+  ; CLI global command: shim lives at the install root (the PATH entry).
+  SetOutPath "$INSTDIR"
+  File "idphoto.cmd"
+  Call AddToUserPath
+
   ; 快捷方式（桌面 + 开始菜单）
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
     CreateDirectory "$SMPROGRAMS\$StartMenuFolder"
     CreateShortcut "$SMPROGRAMS\$StartMenuFolder\${APP_DISPLAY_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+    ; $SYSDIR is known at compile time; COMSPEC is not.
+    CreateShortcut "$SMPROGRAMS\$StartMenuFolder\IDPhoto-Mini CLI.lnk" "$SYSDIR\cmd.exe" '/k "$INSTDIR\idphoto.cmd" --help'
   !insertmacro MUI_STARTMENU_WRITE_END
   CreateShortcut "$DESKTOP\${APP_DISPLAY_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 
@@ -162,9 +244,13 @@ Section "Uninstall"
 
   Delete "$DESKTOP\${APP_DISPLAY_NAME}.lnk"
   !insertmacro MUI_STARTMENU_GETFOLDER Application $StartMenuFolder
+  Delete "$SMPROGRAMS\$StartMenuFolder\IDPhoto-Mini CLI.lnk"
   Delete "$SMPROGRAMS\$StartMenuFolder\${APP_DISPLAY_NAME}.lnk"
   RMDir "$SMPROGRAMS\$StartMenuFolder"
 
+  ; CLI global command: exact removal before registry keys are deleted.
+  Call un.RemoveFromUserPath
+  Delete "$INSTDIR\idphoto.cmd"
   DeleteRegKey HKCU "${APP_REG_KEY}"
   DeleteRegKey HKCU "${UNINST_KEY}"
 
