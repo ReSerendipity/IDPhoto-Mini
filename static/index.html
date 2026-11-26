@@ -63,6 +63,7 @@
   <h1>IDPhoto-Mini · 本地证件照工作台</h1>
   <span class="sub">纯本地图像处理 · 图片不上传第三方</span>
   <span id="statusBadge" class="badge notready">检测中…</span>
+  <button id="checkUpdateBtn" hidden style="margin-left:auto;background:#374151;color:#fff">检查更新</button>
 </header>
 <div id="banner"></div>
 <main>
@@ -377,6 +378,36 @@ $("sizePreset").addEventListener("change", () => {
 });
 refreshStatus();
 loadPresets().catch(() => {});
+
+/* 桌面壳内才提供检查更新：单一完整包路线，下载 + SHA256 校验后 /S 安装并自动重启。 */
+(function () {
+  const tauri = window.__TAURI__;
+  const btn = $("checkUpdateBtn");
+  if (!tauri || !tauri.core || typeof tauri.core.invoke !== "function") return;
+  btn.hidden = false;
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    try {
+      const info = await tauri.core.invoke("check_update");
+      if (!info.available) {
+        showMsg(info.has_asset ? "已是最新版本。" : "Release 未提供完整安装包。", "info");
+        return;
+      }
+      if (!confirm("下载完整安装包并自动更新？应用将关闭，安装完自动重启。")) return;
+      showMsg("正在下载并校验完整安装包…", "info");
+      await tauri.core.invoke("install_update", { version: info.latest });
+    } catch (e) {
+      showMsg("更新失败：" + e, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  if (tauri.event && typeof tauri.event.listen === "function") {
+    tauri.event.listen("update-installing", (event) => {
+      showMsg((event.payload && event.payload.message) || "应用即将关闭，安装完自动重启。", "info");
+    });
+  }
+})();
 </script>
 </body>
 </html>

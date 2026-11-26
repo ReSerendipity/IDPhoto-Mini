@@ -226,6 +226,14 @@ Section "${APP_DISPLAY_NAME}" SEC_APP
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" 307610
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
+
+  ; ---------- 自更新第 7 步：安装完自动拉起应用 ----------
+  ; 应用内更新器下载完整包后以 `/S /RELAUNCH` 启动本安装器。
+  ${StrStr} $0 "$CMDLINE" "/RELAUNCH"
+  ${If} $0 != ""
+    DetailPrint "更新安装完成，正在重新启动 IDPhoto-Mini..."
+    Exec '"$INSTDIR\${APP_EXE}"'
+  ${EndIf}
   RMDir /r "$TOOLSDIR"
 SectionEnd
 

@@ -90,6 +90,7 @@
     <dl class="meta">
       <div><dt>版本</dt><dd id="version">—</dd></div>
       <div><dt>权重目录</dt><dd id="weights">—</dd></div>
+      <div><dt>更新</dt><dd><button id="checkUpdate" class="secondary" hidden>检查更新</button> <span id="updateHint">—</span></dd></div>
     </dl>
 
     <p class="hint" id="hint">
@@ -139,6 +140,37 @@
       } catch (err) {
         console.warn("get_app_info 失败", err);
       }
+
+      await bridge.listen("update-installing", (event) => {
+        $("statusText").textContent = (event.payload && event.payload.message) || "应用即将关闭，安装完会自动重启。";
+        $("spinner").hidden = true;
+        $("actions").hidden = true;
+      });
+      try {
+        const update = await bridge.invoke("check_update");
+        if (update.available) {
+          $("checkUpdate").hidden = false;
+          $("updateHint").textContent = "发现新版本 v" + update.latest;
+        } else {
+          $("updateHint").textContent = update.has_asset ? "已是最新版本" : "Release 未提供完整安装包";
+        }
+      } catch (err) {
+        $("updateHint").textContent = "更新检查不可用";
+        console.warn("check_update 失败", err);
+      }
+      $("checkUpdate").addEventListener("click", async () => {
+        const update = await bridge.invoke("check_update");
+        if (!update.available) return;
+        if (!confirm("下载完整安装包并自动更新？应用将关闭，安装完自动重启。")) return;
+        $("statusText").textContent = "正在下载并校验完整安装包…";
+        $("checkUpdate").disabled = true;
+        try {
+          await bridge.invoke("install_update", { version: update.latest });
+        } catch (err) {
+          $("statusText").textContent = "更新失败：" + err;
+          $("checkUpdate").disabled = false;
+        }
+      });
 
       await bridge.listen("startup-status", (event) => render(event.payload));
       try {

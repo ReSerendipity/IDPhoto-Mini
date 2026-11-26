@@ -184,6 +184,19 @@ idphoto serve --port 8765          # 独立服务；端口写入 %LOCALAPPDATA%\
 - 人脸不可靠时 CLI 返回 `NOT_READY(3)` 并提示 `--mode manual --crop-rect x,y,w,h`，不会交付空图。
 - 详细决策与边界见 [docs/ADR-CLI-AND-UPDATE.md](docs/ADR-CLI-AND-UPDATE.md)。
 
+## 更新路线（单一完整包）
+
+桌面端「检查更新」与官网下载使用**同一个完整安装包**，没有增量 zip 或第二套资产：
+
+1. 客户端检查最新 Release，只认 `IDPhoto-Mini-Setup-v<version>.exe`（不存在则明确提示不可用）。
+2. 用户点击授权后下载完整 exe，按 Release 的 `SHA256SUMS` 校验；失败即中止，不安装。
+3. 发出 `update-installing` 事件 → 应用有序退出 → 以 `/S /RELAUNCH` 启动 NSIS 静默安装。
+4. 安装器装完按 `/RELAUNCH` 自动拉起应用（自更新第 7 步），无需人工点图标。
+5. 老用户重复运行安装包是就地覆盖（用户数据在 `%LOCALAPPDATA%\IDPhoto-Mini`，不被删除）；新用户是**全新安装**。
+
+更新源默认是 `ReSerendipity/IDPhoto-Mini`，可用环境变量 `IDPHOTO_UPDATE_REPO` 覆盖；
+历史 Release 资产默认不动。CI 端到端验收见 `.github/workflows/verify-relaunch.yml`。
+
 ## 质量门禁
 
 ```powershell

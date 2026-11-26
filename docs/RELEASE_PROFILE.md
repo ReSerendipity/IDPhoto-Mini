@@ -60,6 +60,8 @@
 - 快捷方式：桌面 + 开始菜单；卸载信息写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\IDPhoto-Mini`（DisplayName/DisplayVersion/UninstallString/EstimatedSize）。
 - 安装时创建 `%LOCALAPPDATA%\IDPhoto-Mini\{weights,data,logs}`，覆盖安装不清理。
 - 所有 MessageBox 均有 `IfSilent` 守卫：`/S` 静默安装不弹窗、不挂起。
+- CLI 全局命令：安装器把 `idphoto.cmd` 放到 `$INSTDIR` 并以 `;条目;` 全包围方式幂等追加 `$INSTDIR` 到 HKCU `Environment\Path`，广播 `WM_SETTINGCHANGE`；卸载精确移除该条目，不误删相似路径。
+- 自更新第 7 步：应用内更新器以 `/S /RELAUNCH` 启动本安装器；安装段末尾（写 `WriteUninstaller` 之后）检测 `/RELAUNCH` 并 `Exec "$INSTDIR\IDPhoto-Mini.exe"` 自动拉起。官网下载与客户端更新共用同一完整安装包。
 
 ### 卸载
 

@@ -30,7 +30,7 @@
 4. **产物**：固定落 `outputs/`（可 `-o` 改），不再临时目录；文件名沿用 HTTP 下载端点的 `_safe_name` 规则。
 5. **任务持久化**：直调路径下任务记录（仅元数据与输出路径，不含图片字节）落 `data/cli_jobs.json`，使 `jobs` 子命令跨进程可用；HTTP 路径任务的实时状态以服务端内存 `JOBS` 为准。边界：服务端重启后历史任务仍不可恢复，CLI 只保留"文件仍在"的记录。
 6. **端口文件**：复用 Rust `port_manager.rs` 的唯一端口分配结果，由 Python 启动脚本（桌面 `desktop_launch.py` 与 CLI `serve`）把同一端口写入 `data/.server_port`；CLI 侧只读。显式 `--server` > `IDPHOTO_CLI_SERVER` > 端口文件，2s 探测。
-7. **更新路线**：单一完整 NSIS 包。安装包接受 `/S /RELAUNCH`；Rust 下载完整 exe + SHA256 → emit `update-installing` → `/S` 启动安装器 → 安装器装完自动拉起应用（自更新第 7 步）。官网与客户端更新使用同一资产，不做增量/原子换载。Release 历史资产不动。
+7. **更新路线**：单一完整包（完整 NSIS 安装包）。安装包接受 `/S /RELAUNCH`；Rust 下载完整 exe + SHA256 → emit `update-installing` → `/S` 启动安装器 → 安装器装完自动拉起应用（自更新第 7 步）。官网与客户端更新使用同一资产，不做增量/原子换载。Release 历史资产不动。
 8. **全局命令名**：全仓统一 `idphoto`（ADR 定名）；不引入 `idphoto-mini` 别名以免 PATH/快捷方式双份。
 
 ## 3. 分阶段决策
