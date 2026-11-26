@@ -47,11 +47,18 @@ def main(argv: list[str] | None = None) -> int:
         import uvicorn
 
         from idphoto.server import app
+        from idphoto.server_port import clear_port, write_port
     except Exception as exc:  # noqa: BLE001 - 打包 runtime 缺依赖时必须明确失败
         print(f"[IDPhoto-Mini] 启动失败：导入依赖异常（{exc}）", file=sys.stderr, flush=True)
         return 2
 
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    # 端口仍由 Rust port_manager 唯一分配；这里只把结果落盘供 CLI 只读发现。
+    port_path = write_port(args.port)
+    print(f"[IDPhoto-Mini] 端口文件：{port_path}", flush=True)
+    try:
+        uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    finally:
+        clear_port()
     return 0
 
 

@@ -72,7 +72,7 @@ def compute_crop_rect(
 
     del img_w, img_h  # v1 不做整图边界收敛，交由 crop_with_padding 处理
     x1, y1, x2, y2 = (float(v) for v in face_box)
-    fw, fh = max(1.0, x2 - x1), max(1.0, y2 - y1)
+    fh = max(1.0, y2 - y1)
     tw, th = target_wh
     if tw <= 0 or th <= 0:
         raise InvalidInputError("目标尺寸必须为正")
@@ -124,7 +124,7 @@ def make_thumbnail(data: bytes, max_side: int = THUMB_MAX_SIDE, quality: int = 8
     rgba = im.convert("RGBA")
     canvas = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
     rgb = Image.alpha_composite(canvas, rgba).convert("RGB")
-    rgb.thumbnail((int(max_side), int(max_side)), Image.LANCZOS)
+    rgb.thumbnail((int(max_side), int(max_side)), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
     rgb.save(buf, format="JPEG", quality=int(quality))
     return buf.getvalue()
@@ -167,7 +167,7 @@ def fit_to_aspect(
     tw, th = target_wh
     scale = min(tw / img.width, th / img.height)
     nw, nh = max(1, int(round(img.width * scale))), max(1, int(round(img.height * scale)))
-    resized = img.resize((nw, nh), Image.LANCZOS)
+    resized = img.resize((nw, nh), Image.Resampling.LANCZOS)
     mode = "RGBA" if img.mode == "RGBA" else "RGB"
     fill_px = tuple(fill) + ((255,) if mode == "RGBA" else ())
     canvas = Image.new(mode, (tw, th), fill_px)  # type: ignore[arg-type]

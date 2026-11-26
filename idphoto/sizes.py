@@ -124,14 +124,14 @@ def parse_size_spec(spec, dpi=300) -> SizeSpec:
         w_mm, h_mm = _parse_pair(spec.split(":", 1)[1], "毫米尺寸")
         if not (MIN_MM <= w_mm <= MAX_MM and MIN_MM <= h_mm <= MAX_MM):
             raise InvalidInputError(f"毫米尺寸需在 {MIN_MM:g}-{MAX_MM:g}mm 之间")
-        w, h = mm_to_px(w_mm, dpi_i), mm_to_px(h_mm, dpi_i)
-        return SizeSpec(w, h, dpi_i, f"自定义毫米 {w_mm:g}x{h_mm:g}mm", w_mm, h_mm)
+        w_px, h_px = mm_to_px(w_mm, dpi_i), mm_to_px(h_mm, dpi_i)
+        return SizeSpec(w_px, h_px, dpi_i, f"自定义毫米 {w_mm:g}x{h_mm:g}mm", w_mm, h_mm)
 
     if spec.startswith("px:"):
-        w, h = _parse_pair(spec.split(":", 1)[1], "像素尺寸")
-        if not (MIN_PX <= w <= MAX_PX and MIN_PX <= h <= MAX_PX):
+        px_w, px_h = _parse_pair(spec.split(":", 1)[1], "像素尺寸")
+        if not (MIN_PX <= px_w <= MAX_PX and MIN_PX <= px_h <= MAX_PX):
             raise InvalidInputError(f"像素尺寸需在 {MIN_PX}-{MAX_PX} 之间")
-        w_i, h_i = int(round(w)), int(round(h))
+        w_i, h_i = int(round(px_w)), int(round(px_h))
         return SizeSpec(
             w_i, h_i, dpi_i, f"自定义像素 {w_i}x{h_i}",
             px_to_mm(w_i, dpi_i), px_to_mm(h_i, dpi_i),

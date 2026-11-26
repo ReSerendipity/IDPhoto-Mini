@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import io
-import json
 import os
 import time
 import zipfile
-from pathlib import Path
 
 from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -21,28 +19,27 @@ from .errors import (
     JobCanceled,
     ModelNotReadyError,
 )
-from .imaging import assess_face_quality, compute_crop_rect, decode_image, make_thumbnail
+from .imaging import make_thumbnail
 from .jobs import JOBS
 from .models import ModelManager
 from .paths import REPO_ROOT, ensure_data_dir
-from .pipeline import MAX_BATCH_FILES, MAX_FEATHER, run_job
-from .sizes import BACKGROUND_COLORS, MM_PRESETS, OFFICIAL_PRESETS_PX, normalize_hex, parse_size_spec
+from .pipeline import MAX_BATCH_FILES, run_job
+from .service import (
+    load_manifest,
+    detect_payload,
+    presets_payload as _presets_payload,
+    safe_name as _safe_name,
+    validate_render_params,
+    zip_entries as _zip_entries,
+)
 
 STATIC_DIR = REPO_ROOT / "static"
-CONFIG_PATH = REPO_ROOT / "config" / "models.json"
 JOB_TIMEOUT = float(os.environ.get("IDPHOTO_JOB_TIMEOUT", "120"))
 
 app = FastAPI(title="IDPhoto-Mini", version=__version__, docs_url=None, redoc_url=None)
 
 
-def _load_manifest() -> dict:
-    try:
-        return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001 - 配置缺失不应让服务起不来
-        return {"models": [], "avoided": []}
-
-
-MANIFEST = _load_manifest()
+MANIFEST = load_manifest()
 
 
 def _err(status: int, code: str, message: str) -> JSONResponse:
@@ -80,11 +77,7 @@ def status() -> dict:
 
 @app.get("/api/presets")
 def presets() -> dict:
-    return {
-        "sizes_px": [{"name": k, "width": v[0], "height": v[1]} for k, v in OFFICIAL_PRESETS_PX.items()],
-        "sizes_mm": [{"name": k, "width_mm": v[0], "height_mm": v[1]} for k, v in MM_PRESETS.items()],
-        "backgrounds": BACKGROUND_COLORS,
-    }
+    return _presets_payload()
 
 
 @app.post("/api/detect", response_model=None)
@@ -97,40 +90,7 @@ async def detect(
 
     data = await file.read()
     try:
-        img = decode_image(data, file.filename or "输入文件")
-        size = parse_size_spec(size_spec, dpi)
-        faces = ModelManager().detect_faces(img)
-        payload: dict = {
-            "faces": len(faces),
-            "image_size": [img.width, img.height],
-            "target": {"width": size.width_px, "height": size.height_px, "dpi": size.dpi},
-            "quality": {"issues": []},
-        }
-        if len(faces) == 1:
-            face = faces[0]
-            issues = assess_face_quality(face["box"], face.get("landmarks"), img.width, img.height)
-            payload["face"] = face
-            payload["quality"] = {"issues": issues}
-            if issues:
-                payload["message"] = (
-                    "检测到 1 张人脸，但无法可靠自动构图：" + "；".join(issues)
-                    + "。请在预览中使用「手动裁剪」圈出人像区域。"
-                )
-            else:
-                payload["crop_rect"] = compute_crop_rect(
-                    img.width, img.height, face["box"], (size.width_px, size.height_px)
-                )
-                payload["message"] = ""
-        elif not faces:
-            payload["message"] = (
-                "未检测到人脸，无法自动定位；请在预览中使用「手动裁剪」圈出人像区域。"
-            )
-        else:
-            payload["message"] = (
-                f"检测到 {len(faces)} 张人脸，无法自动定位；"
-                "请在预览中使用「手动裁剪」圈出人像区域。"
-            )
-        return payload
+        return detect_payload(data, file.filename or "输入文件", size_spec, dpi)
     except IdPhotoError as exc:
         return _map_error(exc)
 
@@ -158,39 +118,13 @@ async def render(
     if len(files) > MAX_BATCH_FILES:
         return _err(400, "INVALID_INPUT", f"单次最多 {MAX_BATCH_FILES} 个文件")
 
-    # 渲染参数前置校验：参数错误直接 400，避免每个文件重复失败。
-    fmt = str(format).strip().lower()
-    if fmt not in ("png", "jpg", "jpeg"):
-        return _err(400, "INVALID_INPUT", "导出格式仅支持 png 或 jpeg")
-    if mode not in ("auto", "manual"):
-        return _err(400, "INVALID_INPUT", "模式只能是 auto 或 manual")
+    # 渲染参数前置校验与 CLI 共用同一实现，避免两条契约漂移。
     try:
-        parse_size_spec(size_spec, dpi)
-        normalize_hex(bg_color)
-        feather_v = float(feather)
-    except (IdPhotoError, TypeError, ValueError) as exc:
-        return _err(400, "INVALID_INPUT", f"渲染参数不合法：{exc}")
-    if not (0.0 <= feather_v <= MAX_FEATHER):
-        return _err(400, "INVALID_INPUT", f"边缘柔化半径需在 0-{MAX_FEATHER:g}px 之间")
-
-    rect = None
-    if mode == "manual":
-        try:
-            rect = json.loads(crop_rect) if crop_rect.strip().startswith("[") else [
-                float(v) for v in crop_rect.split(",")
-            ]
-        except Exception:  # noqa: BLE001
-            return _err(400, "INVALID_INPUT", "手动裁剪参数解析失败，应为 [x,y,w,h]")
-
-    params = {
-        "size_spec": size_spec,
-        "dpi": dpi,
-        "bg_color": bg_color,
-        "format": fmt,
-        "mode": mode,
-        "crop_rect": rect,
-        "feather": feather_v,
-    }
+        params = validate_render_params(
+            size_spec, dpi, bg_color, format, mode, crop_rect, feather
+        )
+    except IdPhotoError as exc:
+        return _err(400, "INVALID_INPUT", str(exc))
 
     datas: list[tuple[str, bytes]] = []
     for f in files:
@@ -308,30 +242,6 @@ def job_thumb(job_id: str, index: int = 0) -> JSONResponse | Response:
     except IdPhotoError as exc:
         return _map_error(exc)
     return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
-
-
-def _zip_entries(ok_results: list[dict]) -> list[tuple[str, bytes]]:
-    """生成 ZIP 条目名；同名文件自动加序号，避免互相覆盖。"""
-
-    used: set[str] = set()
-    entries: list[tuple[str, bytes]] = []
-    for i, r in enumerate(ok_results):
-        name = _safe_name(r, i)
-        if name.lower() in used:
-            stem, suffix = Path(name).stem, Path(name).suffix
-            n = 2
-            while f"{stem}_{n}{suffix}".lower() in used:
-                n += 1
-            name = f"{stem}_{n}{suffix}"
-        used.add(name.lower())
-        entries.append((name, r["data"]))
-    return entries
-
-
-def _safe_name(r: dict, index: int) -> str:
-    stem = Path(str(r.get("filename", f"idphoto_{index}"))).stem or f"idphoto_{index}"
-    ext = "png" if r.get("format", "png") == "png" else "jpg"
-    return f"{stem}_{r.get('width')}x{r.get('height')}_{r.get('dpi')}dpi.{ext}"
 
 
 def _file_response(r: dict) -> Response:

@@ -11,11 +11,20 @@ import argparse
 import sys
 import urllib.request
 from pathlib import Path
+from typing import TypedDict
+
+
+class ModelSpec(TypedDict):
+    url: str
+    filename: str
+    size_mb: float
+    license: str
+
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DEST = REPO_ROOT / "weights"
 
-MODELS = {
+MODELS: dict[str, ModelSpec] = {
     "modnet_photographic_portrait_matting": {
         "url": "https://github.com/Zeyi-Lin/HivisionIDPhotos/releases/download/pretrained-model/modnet_photographic_portrait_matting.onnx",
         "filename": "modnet_photographic_portrait_matting.onnx",

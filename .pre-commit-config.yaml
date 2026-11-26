@@ -1,0 +1,23 @@
+# 最小质量门禁：pytest + ruff + mypy。
+# hooks 用 language: system，因此调用的是 PATH 上的 python；本机提交前请用：
+#   PATH="<repo>/.venv/Scripts:$PATH" git commit
+# 不要用 --no-verify 绕门禁。
+repos:
+  - repo: local
+    hooks:
+      - id: pytest
+        name: pytest
+        entry: python -m pytest
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: ruff
+        name: ruff
+        entry: python -m ruff check
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy
+        entry: python -m mypy
+        language: system
+        types: [python]

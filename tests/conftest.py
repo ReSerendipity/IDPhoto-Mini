@@ -53,7 +53,6 @@ def synthetic_png_bytes(synthetic_portrait: Image.Image) -> bytes:
 def solid_rgba() -> tuple[Image.Image, np.ndarray]:
     """2×2 RGBA：左上/右下为不透明前景，其余全透明。"""
 
-    fg = Image.new("RGBA", (2, 2))
     arr = np.zeros((2, 2, 4), dtype=np.uint8)
     arr[0, 0] = [10, 20, 30, 255]
     arr[1, 1] = [40, 50, 60, 255]

@@ -160,17 +160,55 @@ MTCNN 检出 1 张人脸；MODNet 抠图 alpha 均值 0.7352；单张总耗时�
   真实 MTCNN 在这些场景下的检出表现待 R5-B 串行回归。
 - MTCNN 在低分辨率/强噪点老照片上依赖默认阈值；漏检时按设计转「手动裁剪」，不会伪造结果。
 
+## CLI（全局命令）
+
+安装桌面包后，安装目录会加入当前用户 PATH，可在任意终端调用 `idphoto`；
+开发态可用 `python idphoto/cli_main.py ...` 或 `python -m idphoto.cli.app ...`。
+
+```powershell
+idphoto --help
+idphoto presets list --json
+idphoto detect -i photo.jpg --json
+idphoto render -i photo.jpg -o outputs --size-spec preset:二寸 --json
+idphoto batch --input-dir photos/ -o outputs --resume --json
+idphoto jobs list --json
+idphoto models status --json
+idphoto system health --json
+idphoto serve --port 8765          # 独立服务；端口写入 %LOCALAPPDATA%\IDPhoto-Mini\data\.server_port
+```
+
+- `--json` 可写在任意位置；stdout 只输出稳定 JSON 信封（`ok/command/data` 或 `ok/error/error_code`），日志与降级原因走 stderr。
+- 退出码：`0` 成功 / `1` 业务失败 / `2` 用法错误 / `3` 未就绪（缺权重、人脸不可靠）。
+- `detect/render/batch` 默认尝试复用常驻服务（显式 `--server` > `IDPHOTO_CLI_SERVER` > 端口文件，2s 探测）；`--no-remote` 强制直调。六种失败原因均回落直调。
+- 产物固定落 `outputs/`（`-o` 可改）；任务元数据落 `data/cli_jobs.json`，使 `jobs` 跨命令可查。
+- 人脸不可靠时 CLI 返回 `NOT_READY(3)` 并提示 `--mode manual --crop-rect x,y,w,h`，不会交付空图。
+- 详细决策与边界见 [docs/ADR-CLI-AND-UPDATE.md](docs/ADR-CLI-AND-UPDATE.md)。
+
+## 质量门禁
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m ruff check idphoto tests scripts
+.\.venv\Scripts\python.exe -m mypy idphoto scripts tests
+```
+
+CI（`.github/workflows/ci.yml`）跑同一组命令 + `cargo test`；pre-commit 使用 `language: system` hooks。
+
 ## 目录结构
 
 ```
-idphoto/            核心包（sizes/imaging/models/pipeline/jobs/server/paths）
+idphoto/            核心包（sizes/imaging/models/pipeline/jobs/server/paths/service/server_port）
+idphoto/cli/        CLI 命令族（app/output/service/remote/job_store）
+idphoto/cli_main.py CLI 脚本直跑入口
 static/index.html  本地 Web 工作台（单页，无外部 CDN）
 scripts/           权重下载、浏览器验收、desktop_launch.py、staging/构建脚本
-scripts/installer/setup.nsi  NSIS 当前用户安装器
-desktop/           Tauri v2 桌面壳（加载页 + Python 进程管理 + 健康轮询）
+scripts/installer/idphoto.cmd  CLI shim（ASCII-only）
+scripts/installer/setup.nsi  NSIS 安装器（PATH 注册 + 卸载精确移除 + /S /RELAUNCH）
+desktop/           Tauri v2 桌面壳（加载页 + Python 进程管理 + 健康轮询 + 更新）
 config/models.json 模型清单（URL/许可/档位）
 docs/MODELS.md     代码与权重许可逐项说明
 docs/FACE-BOUNDARIES.md 人脸边界与手动裁剪规则
 docs/RELEASE_PROFILE.md 发版档案（端口/入口/健康/安装契约）
+docs/ADR-CLI-AND-UPDATE.md CLI 与更新路线 ADR
 tests/             自动化测试
 ```

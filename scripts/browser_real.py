@@ -87,7 +87,7 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     base = args.base_url.rstrip("/")
     parsed_base = urlparse(base)
-    host, port = parsed_base.hostname, parsed_base.port
+    port = parsed_base.port
 
     input_path = Path(args.input).expanduser().resolve()
     if not args.prepare_only and not input_path.is_file():
@@ -203,7 +203,6 @@ def main(argv=None) -> int:
             "document.getElementById('statusBadge').textContent.indexOf('检测中') === -1",
             timeout=30_000,
         )
-        title = page.title()
         layout = page.evaluate(
             "(() => { const m = document.querySelector('main'); const r = m ? m.getBoundingClientRect() : null;"
             " return { title: document.title, scrollWidth: document.documentElement.scrollWidth,"

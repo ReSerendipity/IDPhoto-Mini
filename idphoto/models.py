@@ -14,11 +14,18 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .errors import FaceDetectionError, ModelNotReadyError, ModelRuntimeError
-from .paths import REPO_ROOT, WEIGHTS_DIR
+from .errors import FaceDetectionError, InvalidInputError, ModelNotReadyError, ModelRuntimeError
+from .paths import WEIGHTS_DIR
 
 MODNET_FILENAME = "modnet_photographic_portrait_matting.onnx"
 MODNET_INPUT_SIZE = 512
+
+# 引擎分派表：注册表、CLI choices、权重检查与这里的 loader 必须同源。
+# "注册了却调不通"的头号原因是分派表漏注册，故把所有可加载引擎集中在此。
+ENGINE_DISPATCH: dict[str, str] = {
+    "modnet": "_get_session",
+    "mtcnn": "_get_detector",
+}
 
 
 class ModelManager:
@@ -69,6 +76,17 @@ class ModelManager:
                 + "。请运行 scripts/download_models.py 或按 README 说明放入 weights/ 目录。"
             )
 
+    def load_engine(self, name: str) -> str:
+        """按分派表预加载引擎；未知引擎明确报错，不静默回退默认。"""
+        method = ENGINE_DISPATCH.get(name)
+        if method is None:
+            raise InvalidInputError(
+                f"未知引擎 {name!r}；可用引擎：{', '.join(sorted(ENGINE_DISPATCH))}"
+            )
+        self.ensure_ready()
+        getattr(self, method)()
+        return name
+
     # ------------------------------------------------------------- MODNet 抠图
     def _get_session(self):
         if self._session is None:
@@ -95,7 +113,7 @@ class ModelManager:
         self.ensure_ready()
         src = image.convert("RGB")
         w, h = src.size
-        small = src.resize((MODNET_INPUT_SIZE, MODNET_INPUT_SIZE), Image.BILINEAR)
+        small = src.resize((MODNET_INPUT_SIZE, MODNET_INPUT_SIZE), Image.Resampling.BILINEAR)
         arr = np.asarray(small, dtype=np.float32) / 255.0
         arr = (arr - 0.5) / 0.5
         arr = arr.transpose(2, 0, 1)[None, ...].astype(np.float32)
@@ -113,7 +131,7 @@ class ModelManager:
         alpha = np.clip(alpha, 0.0, 1.0)
         if alpha.shape != (h, w):
             alpha_img = Image.fromarray((alpha * 255).astype(np.uint8), mode="L").resize(
-                (w, h), Image.BILINEAR
+                (w, h), Image.Resampling.BILINEAR
             )
             alpha = np.asarray(alpha_img, dtype=np.float32) / 255.0
         return alpha
