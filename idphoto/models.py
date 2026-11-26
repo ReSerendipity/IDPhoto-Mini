@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from pathlib import Path
@@ -19,6 +20,8 @@ from .paths import WEIGHTS_DIR
 
 MODNET_FILENAME = "modnet_photographic_portrait_matting.onnx"
 MODNET_INPUT_SIZE = 512
+
+logger = logging.getLogger("idphoto.models")
 
 # 引擎分派表：注册表、CLI choices、权重检查与这里的 loader 必须同源。
 # "注册了却调不通"的头号原因是分派表漏注册，故把所有可加载引擎集中在此。
@@ -38,16 +41,17 @@ class ModelManager:
         with cls._singleton_lock:
             if cls._instance is None:
                 cls._instance = super().__new__(cls)
-                cls._instance.__initialized = False
+                # 用非双下划线前缀的标志，避免名称改写与字符串 getattr 不一致。
+                cls._instance._init_done = False
         return cls._instance
 
     def __init__(self) -> None:
-        if getattr(self, "__initialized", False):
+        if getattr(self, "_init_done", False):
             return
         self._lock = threading.RLock()
         self._session = None
         self._detector = None
-        self.__initialized = True
+        self._init_done = True
 
     # ------------------------------------------------------------------ 状态
     @property
@@ -99,6 +103,7 @@ class ModelManager:
             threads = os.environ.get("IDPHOTO_THREADS", "").strip()
             if threads.isdigit() and int(threads) > 0:
                 options.intra_op_num_threads = int(threads)
+            logger.info("自动加载 MODNet 会话：%s", path)
             try:
                 self._session = ort.InferenceSession(
                     path, sess_options=options, providers=["CPUExecutionProvider"]
@@ -145,6 +150,7 @@ class ModelManager:
                 raise ModelNotReadyError(
                     f"NOT_READY：MTCNN 运行时（mtcnn-runtime）不可用（{exc}）"
                 ) from exc
+            logger.info("自动加载 MTCNN 检测器")
             try:
                 self._detector = MTCNN()
             except Exception as exc:  # noqa: BLE001

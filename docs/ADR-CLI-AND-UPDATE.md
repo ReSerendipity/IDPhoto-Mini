@@ -20,7 +20,7 @@
 | 门禁 | 基线 99 个 pytest；无 ruff / mypy / pre-commit / CI |
 | 仓库 | 无 git remote，无法本机校验 GitHub Release/CI 端到端 |
 
-与任务书第 2 节的差异：① 任务书称"9 个 API 端点"，实为 8 条 `/api/*` + `/` 共 9 条路由；② 任务书称桌面壳"仅 single-instance、无 updater"，复核确认连死配置都没有，U 阶段需新建而不是删配置；③ README 声称 97 项测试，实收 99；④ 安装包内 CLI 位置是 `app\idphoto\cli_main.py`（单层 `app`），不是参考项目的 `app\app\integrated_app`。
+与任务书第 2 节的差异：① 任务书称"9 个 API 端点"，实为 8 条 `/api/*` + `/` 共 9 条路由；② 任务书称桌面壳"仅 single-instance、无 updater"，复核确认连死配置都没有，U 阶段需新建而不是删配置；③ README 声称 97 项测试，实收 99；④ 安装包内 CLI 位置是 `app\idphoto\cli_main.py`（单层 `app`），不是参考项目的 `app\app\integrated_app`；⑤ 任务书称 `ModelManager` "已常驻"，实测单例初始化判定用了名称改写不一致的标志（`__initialized` vs `_ModelManager__initialized`），每次构造都清空缓存，导致 MTCNN 反复加载——S4 已修并加回归测试。
 
 ## 2. 方案选型
 
@@ -60,6 +60,7 @@
 - 每命令独立进程，`model load` 不跨命令保持；这是 S3 存在的根本原因。
 
 ### S4（阻塞修复）
+- 实测发现单例初始化标志名称改写不一致，修复为 `_init_done`；修复前服务端连续三次 detect 触发三次 MTCNN 自动加载，修复后第二次 detect 不再加载。
 - 分派表显式登记，人脸不可靠场景在 CLI 前移为 `NOT_READY(3)` + 手动裁剪建议，不返回空图。
 - 依赖版本冲突未在本仓发现（requirements 锁 CPU onnxruntime）；若后续出现，按方法论用隔离 venv + 子进程委托，主环境锁不动。
 - 输出质量先人眼定性，数值只做回归证据。
