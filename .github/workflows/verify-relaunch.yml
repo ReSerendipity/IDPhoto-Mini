@@ -1,7 +1,7 @@
 name: Verify Auto-Relaunch
 
 # 自更新第 7 步端到端验收：在 GitHub runner 上真跑 NSIS /S /RELAUNCH。
-# 单一完整包路线：只下载 IDPhoto-Mini-Setup-v<version>.exe，不认增量 zip。
+# 单一完整包路线：Setup + 连续 IDPhoto-Mini-Data.7z.001..NNN + SHA256SUMS，全部校验后安装。
 # 触发：workflow_dispatch 输入 tag（如 v0.1.1）。
 
 on:
@@ -31,33 +31,44 @@ jobs:
           "version=$ver" >> $env:GITHUB_OUTPUT
           Write-Host "target: version=$ver"
 
-      - name: Download full installer from Release
+      - name: Download complete installer asset set from Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ver = "${{ steps.target.outputs.version }}"
-          New-Item -ItemType Directory -Path 'dist/verify' -Force | Out-Null
-          gh release download "${{ inputs.tag }}" --repo "${{ github.repository }}" `
-            --pattern "IDPhoto-Mini-Setup-v$ver.exe" --pattern "SHA256SUMS" --dir 'dist/verify'
-          if ($LASTEXITCODE -ne 0) { throw "下载安装包失败" }
-          Get-ChildItem 'dist/verify' | Select-Object Name, Length | Format-Table
+          $release = gh api "repos/${{ github.repository }}/releases/tags/${{ inputs.tag }}" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "读取 Release 资产失败" }
+          . ./desktop/src-tauri/scripts/update-assets.ps1 -LibraryOnly
+          $resolved = Resolve-ReleaseAssets $release $ver
+          $assets = @($resolved.resolved_assets)
+          if ($assets.Count -lt 3) { throw "完整资产集异常：$($assets.Count)" }
+          $volumes = @($resolved.volumes)
+          Write-Host "complete set: Setup + $($volumes.Count) data volumes + SHA256SUMS"
+          $volumes | ForEach-Object { Write-Host "  $_" }
 
-      - name: Verify SHA256 from SHA256SUMS
+          $dir = 'dist/verify'
+          if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          $patterns = @()
+          foreach ($asset in $assets) { $patterns += '--pattern'; $patterns += $asset.name }
+          gh release download "${{ inputs.tag }}" --repo "${{ github.repository }}" `
+            --dir $dir @patterns
+          if ($LASTEXITCODE -ne 0) { throw "下载完整安装资产集失败" }
+          Get-ChildItem $dir | Select-Object Name, Length | Format-Table
+
+      - name: Verify continuous volumes, bidirectional SHA256SUMS and every hash
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ver = "${{ steps.target.outputs.version }}"
-          $asset = "IDPhoto-Mini-Setup-v$ver.exe"
-          $exe = Join-Path (Get-Location) "dist/verify/$asset"
-          if (-not (Test-Path -LiteralPath $exe)) { throw "未见安装包：$exe" }
-          $sum = Join-Path (Get-Location) 'dist/verify/SHA256SUMS'
-          if (-not (Test-Path -LiteralPath $sum)) { throw "未见 SHA256SUMS" }
-          $line = Get-Content -LiteralPath $sum | Where-Object { $_ -match [regex]::Escape($asset) } | Select-Object -First 1
-          if (-not $line) { throw "SHA256SUMS 缺少 $asset 条目" }
-          $expected = ($line -split '\s+')[0].ToLowerInvariant()
-          $actual = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($expected -ne $actual) { throw "SHA256 不匹配：expected=$expected actual=$actual" }
-          Write-Host "PASS: SHA256=$actual"
+          $release = gh api "repos/${{ github.repository }}/releases/tags/${{ inputs.tag }}" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "读取 Release 资产失败" }
+          . ./desktop/src-tauri/scripts/update-assets.ps1 -LibraryOnly
+          $resolved = Resolve-ReleaseAssets $release $ver
+          Assert-AssetDirectory 'dist/verify' @($resolved.resolved_assets)
+          Write-Host "PASS: complete asset set verified; volume count=$(@($resolved.volumes).Count)"
 
       - name: Clean runner sanity
         shell: pwsh
