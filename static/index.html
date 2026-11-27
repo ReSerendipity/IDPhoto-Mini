@@ -393,10 +393,8 @@ loadPresets().catch(() => {});
         showMsg(info.has_asset ? "已是最新版本。" : "Release 未提供完整安装包。", "info");
         return;
       }
-      const volumeCount = Array.isArray(info.volumes) ? info.volumes.length : 0;
-      const assetSummary = `Setup + ${volumeCount} 个数据分卷 + SHA256SUMS`;
-      if (!confirm(`下载完整安装包（${assetSummary}）并自动更新？应用将关闭，安装完自动重启。`)) return;
-      showMsg(`正在下载并校验${assetSummary}…`, "info");
+      if (!confirm("下载完整安装包并自动更新？应用将关闭，安装完自动重启。")) return;
+      showMsg("正在下载并校验完整安装包…", "info");
       await tauri.core.invoke("install_update", { version: info.latest });
     } catch (e) {
       showMsg("更新失败：" + e, "err");
