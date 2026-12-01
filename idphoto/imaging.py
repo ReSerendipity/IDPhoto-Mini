@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import io
+import math
 
 import numpy as np
 from PIL import Image, ImageFilter
@@ -87,6 +88,36 @@ def compute_crop_rect(
     return (left, top, crop_w, crop_h)
 
 
+def assess_crop_rect(
+    rect, img_w: int, img_h: int, tolerance: float = 1.0
+) -> list[str]:
+    """检查自动裁剪框的有限性、正尺寸与四边边界，返回问题列表。"""
+
+    issues: list[str] = []
+    if not isinstance(rect, (list, tuple)) or len(rect) != 4:
+        return ["裁剪框必须包含四个数值"]
+    try:
+        x, y, w, h = (float(v) for v in rect)
+    except (TypeError, ValueError, OverflowError):
+        return ["裁剪框包含无效数值"]
+    if not all(math.isfinite(v) for v in (x, y, w, h)):
+        issues.append("裁剪框包含非有限数值")
+        return issues
+    if w <= 0 or h <= 0:
+        issues.append("裁剪框宽高必须为正")
+    if not math.isfinite(tolerance) or tolerance < 0:
+        tolerance = 1.0
+    if x < -tolerance:
+        issues.append("裁剪框左边越界")
+    if y < -tolerance:
+        issues.append("裁剪框上边越界（头顶余量不足）")
+    if x + w > img_w + tolerance:
+        issues.append("裁剪框右边越界")
+    if y + h > img_h + tolerance:
+        issues.append("裁剪框下边越界")
+    return issues
+
+
 def assess_face_quality(box, landmarks, img_w: int, img_h: int) -> list[str]:
     """判断检测框是否适合自动构图；返回空列表表示可自动裁剪。
 
@@ -94,7 +125,12 @@ def assess_face_quality(box, landmarks, img_w: int, img_h: int) -> list[str]:
     避免用不可靠的检测框静默产出错误证件照。
     """
 
-    x1, y1, x2, y2 = (float(v) for v in box)
+    try:
+        x1, y1, x2, y2 = (float(v) for v in box)
+    except (TypeError, ValueError, OverflowError):
+        return ["人脸框尺寸无效"]
+    if not all(math.isfinite(v) for v in (x1, y1, x2, y2)):
+        return ["人脸框尺寸无效"]
     fw, fh = x2 - x1, y2 - y1
     if fw <= 0 or fh <= 0:
         return ["人脸框尺寸无效"]
@@ -110,6 +146,22 @@ def assess_face_quality(box, landmarks, img_w: int, img_h: int) -> list[str]:
         issues.append("人脸框贴边，面部可能被裁切")
     if landmarks is None or len(landmarks) < 5:
         issues.append("未取得五官关键点，疑似遮挡或侧脸")
+    else:
+        try:
+            points = np.asarray(landmarks, dtype=float).reshape(-1, 2)
+        except (TypeError, ValueError, OverflowError):
+            issues.append("五官关键点坐标无效")
+        else:
+            if points.shape[0] < 5:
+                issues.append("未取得五官关键点，疑似遮挡或侧脸")
+            elif not np.isfinite(points).all():
+                issues.append("五官关键点含非有限坐标")
+            else:
+                eyes = points[:2]
+                angle = math.degrees(math.atan2(float(eyes[1, 1] - eyes[0, 1]),
+                                                float(eyes[1, 0] - eyes[0, 0])))
+                if abs(angle) > 15.0:
+                    issues.append("人脸倾斜角度过大")
     return issues
 
 

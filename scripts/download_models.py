@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 import urllib.request
 from pathlib import Path
@@ -18,6 +19,8 @@ class ModelSpec(TypedDict):
     url: str
     filename: str
     size_mb: float
+    bytes: int
+    sha256: str
     license: str
 
 
@@ -29,6 +32,8 @@ MODELS: dict[str, ModelSpec] = {
         "url": "https://github.com/Zeyi-Lin/HivisionIDPhotos/releases/download/pretrained-model/modnet_photographic_portrait_matting.onnx",
         "filename": "modnet_photographic_portrait_matting.onnx",
         "size_mb": 24.7,
+        "bytes": 25888640,
+        "sha256": "07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9",
         "license": "Apache-2.0",
     }
 }
@@ -40,7 +45,26 @@ MIRROR_HINT = (
 )
 
 
-def download(url: str, dest: Path) -> None:
+def verify_model_file(path: Path, spec: ModelSpec) -> None:
+    """硬校验字节数与 SHA256；任何不一致都拒绝替换正式权重。"""
+
+    actual_bytes = path.stat().st_size
+    if actual_bytes != spec["bytes"]:
+        raise ValueError(
+            f"模型字节数不匹配：expected={spec['bytes']} actual={actual_bytes}（{path.name}）"
+        )
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    actual_sha = digest.hexdigest()
+    if actual_sha.lower() != spec["sha256"].lower():
+        raise ValueError(
+            f"模型 SHA256 不匹配：expected={spec['sha256']} actual={actual_sha}（{path.name}）"
+        )
+
+
+def download(url: str, dest: Path, spec: ModelSpec) -> None:
     def progress(block: int, block_size: int, total: int) -> None:
         if total > 0:
             pct = min(100, block * block_size * 100 // total)
@@ -50,6 +74,7 @@ def download(url: str, dest: Path) -> None:
     try:
         urllib.request.urlretrieve(url, tmp, reporthook=progress)
         print()
+        verify_model_file(tmp, spec)
         tmp.replace(dest)
     except Exception:
         tmp.unlink(missing_ok=True)
@@ -75,7 +100,7 @@ def main() -> int:
             continue
         print(f"[下载] {item['url']}\n       许可：{item['license']}，约 {item['size_mb']}MB")
         try:
-            download(item["url"], target)
+            download(item["url"], target, item)
             size_mb = target.stat().st_size / 1024 / 1024
             print(f"[完成] {target} ({size_mb:.1f}MB)")
         except Exception as exc:  # noqa: BLE001

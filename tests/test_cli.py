@@ -40,12 +40,14 @@ def test_result_envelope_exit_codes() -> None:
 
 
 def test_preextract_json_and_server_at_any_position() -> None:
-    raw, as_json, no_remote, server = preextract(
-        ["render", "-i", "a.png", "--json", "--no-remote", "--server=http://127.0.0.1:9999"]
+    raw, as_json, no_remote, server, allow_remote = preextract(
+        ["render", "-i", "a.png", "--json", "--no-remote", "--allow-remote",
+         "--server=http://127.0.0.1:9999"]
     )
     assert raw == ["render", "-i", "a.png"]
     assert as_json is True and no_remote is True
     assert server == "http://127.0.0.1:9999"
+    assert allow_remote is True
 
 
 def test_help_and_bad_args_exit_codes(capsys: pytest.CaptureFixture[str]) -> None:

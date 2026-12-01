@@ -70,10 +70,16 @@ class JobRegistry:
             return self._jobs.get(job_id)
 
     def update(self, job_id: str, **kwargs: Any) -> None:
-        job = self.get(job_id)
-        if job is None:
-            return
         with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return
+            if (
+                job.status in ("done", "error", "canceled")
+                and "status" in kwargs
+                and kwargs["status"] != job.status
+            ):
+                return
             for key, value in kwargs.items():
                 setattr(job, key, value)
 

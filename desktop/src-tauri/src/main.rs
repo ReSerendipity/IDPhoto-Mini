@@ -208,31 +208,53 @@ fn start_watchdog(app: AppHandle, state: Arc<PythonState>) {
             let proc = state.process.lock().unwrap();
             proc.port()
         };
-        if health_check::wait_for_ready(port, Duration::from_secs(30)).is_ok() {
-            {
-                let mut proc = state.process.lock().unwrap();
-                proc.mark_running();
+        match health_check::wait_for_ready(port, Duration::from_secs(30)) {
+            Ok(status) => {
+                {
+                    let mut proc = state.process.lock().unwrap();
+                    proc.mark_running();
+                }
+                navigate_to_app(&app, port);
+                if status.ready {
+                    emit_status(
+                        &app,
+                        StartupSnapshot {
+                            message: format!("服务已恢复（端口 {port}）"),
+                            ready: true,
+                            port,
+                            ..Default::default()
+                        },
+                    );
+                } else {
+                    let missing = status.missing_weights.clone();
+                    let detail = if missing.is_empty() {
+                        "（后端未报告缺失清单）".to_string()
+                    } else {
+                        missing.join("、")
+                    };
+                    emit_status(
+                        &app,
+                        StartupSnapshot {
+                            message: format!("NOT_READY：服务已恢复但缺少权重 {detail}"),
+                            ready: false,
+                            missing_weights: missing,
+                            port,
+                            ..Default::default()
+                        },
+                    );
+                }
             }
-            navigate_to_app(&app, port);
-            emit_status(
-                &app,
-                StartupSnapshot {
-                    message: format!("服务已恢复（端口 {port}）"),
-                    ready: true,
-                    port,
-                    ..Default::default()
-                },
-            );
-        } else {
-            emit_status(
-                &app,
-                StartupSnapshot {
-                    message: "重启后服务未就绪".into(),
-                    error: Some("自动重启后健康检查仍失败，请查看日志。".into()),
-                    port,
-                    ..Default::default()
-                },
-            );
+            Err(_) => {
+                emit_status(
+                    &app,
+                    StartupSnapshot {
+                        message: "重启后服务未就绪".into(),
+                        error: Some("自动重启后健康检查仍失败，请查看日志。".into()),
+                        port,
+                        ..Default::default()
+                    },
+                );
+            }
         }
     });
 }

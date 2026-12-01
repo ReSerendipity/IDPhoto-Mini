@@ -6,12 +6,18 @@ import importlib
 from pathlib import Path
 
 
-def test_defaults_point_into_repo() -> None:
+def test_defaults_point_into_repo(monkeypatch) -> None:
     import idphoto.paths as paths
 
-    assert paths.REPO_ROOT == Path(__file__).resolve().parent.parent
-    assert paths.WEIGHTS_DIR == paths.REPO_ROOT / "weights"
-    assert paths.DATA_DIR == paths.REPO_ROOT / "data"
+    # 显式清除外部覆盖，默认值契约不随测试进程的数据隔离方式变化。
+    with monkeypatch.context() as patch:
+        patch.delenv("IDPHOTO_WEIGHTS_DIR", raising=False)
+        patch.delenv("IDPHOTO_DATA_DIR", raising=False)
+        importlib.reload(paths)
+        assert paths.REPO_ROOT == Path(__file__).resolve().parent.parent
+        assert paths.WEIGHTS_DIR == paths.REPO_ROOT / "weights"
+        assert paths.DATA_DIR == paths.REPO_ROOT / "data"
+    importlib.reload(paths)
 
 
 def test_env_overrides_win(monkeypatch, tmp_path) -> None:

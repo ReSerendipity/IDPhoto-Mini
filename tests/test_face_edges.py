@@ -12,8 +12,8 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from idphoto.errors import FaceDetectionError
-from idphoto.imaging import assess_face_quality
+from idphoto.errors import FaceDetectionError, InvalidInputError
+from idphoto.imaging import assess_crop_rect, assess_face_quality, compute_crop_rect
 from idphoto.models import ModelManager
 from idphoto.pipeline import render_single
 from idphoto.server import app
@@ -25,6 +25,11 @@ WIDE_FACE = {"box": [120.0, 150.0, 560.0, 380.0], "landmarks": GOOD_FACE["landma
 TINY_FACE = {"box": [290.0, 300.0, 310.0, 330.0], "landmarks": GOOD_FACE["landmarks"]}
 CLIPPED_FACE = {"box": [-20.0, 112.0, 220.0, 416.0], "landmarks": GOOD_FACE["landmarks"]}
 OCCLUDED_FACE = {"box": GOOD_FACE["box"], "landmarks": None}
+TILTED_LANDMARKS = [[236.0, 180.0], [364.0, 280.0], [300.0, 236.0],
+                    [250.0, 300.0], [350.0, 300.0]]
+TILTED_FACE = {"box": GOOD_FACE["box"], "landmarks": TILTED_LANDMARKS}
+TOP_MARGIN_FACE = {"box": [100.0, 96.0, 500.0, 667.4285714285714],
+                   "landmarks": GOOD_FACE["landmarks"]}
 SECOND_FACE = {"box": [40.0, 112.0, 220.0, 300.0], "landmarks": GOOD_FACE["landmarks"]}
 
 
@@ -88,6 +93,37 @@ def test_assess_face_quality_accepts_normal_face():
     assert assess_face_quality(GOOD_FACE["box"], GOOD_FACE["landmarks"], 600, 800) == []
 
 
+def test_assess_face_quality_rejects_tilted_eye_line():
+    landmarks = [list(point) for point in GOOD_FACE["landmarks"]]
+    landmarks[1][1] += 100.0
+    issues = assess_face_quality(GOOD_FACE["box"], landmarks, 600, 800)
+    assert "人脸倾斜角度过大" in issues
+
+
+def test_assess_face_quality_rejects_nonfinite_landmarks():
+    landmarks = [list(point) for point in GOOD_FACE["landmarks"]]
+    landmarks[2][1] = float("inf")
+    issues = assess_face_quality(GOOD_FACE["box"], landmarks, 600, 800)
+    assert any("非有限" in issue for issue in issues)
+
+
+@pytest.mark.parametrize("rect,needle", [
+    ([0.0, 0.0, 0.0, 100.0], "宽高必须为正"),
+    ([0.0, 0.0, float("nan"), 100.0], "非有限"),
+    ([-2.0, 0.0, 100.0, 100.0], "左边越界"),
+    ([0.0, -104.0, 300.0, 400.0], "头顶余量不足"),
+    ([500.0, 0.0, 200.0, 100.0], "右边越界"),
+    ([0.0, 700.0, 100.0, 200.0], "下边越界"),
+])
+def test_assess_crop_rect_flags_invalid_geometry(rect, needle):
+    assert any(needle in issue for issue in assess_crop_rect(rect, 600, 800))
+
+
+def test_assess_crop_rect_accepts_normal_rect_and_tolerance():
+    assert assess_crop_rect([0.0, 0.0, 600.0, 800.0], 600, 800) == []
+    assert assess_crop_rect([-0.5, 0.0, 600.5, 800.0], 600, 800) == []
+
+
 def test_assess_face_quality_rejects_invalid_box():
     assert assess_face_quality([10, 10, 10, 100], None, 600, 800) == ["人脸框尺寸无效"]
 
@@ -119,7 +155,7 @@ def test_detect_faces_preserves_unexpected_value_errors(monkeypatch):
 
 # ---------------------------------------------------------------- 检测接口提示
 def test_detect_no_face_reports_manual(fake_model):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         body = post_detect(client, fake_model, [])
         assert body["faces"] == 0
         assert "crop_rect" not in body
@@ -128,7 +164,7 @@ def test_detect_no_face_reports_manual(fake_model):
 
 
 def test_detect_multi_face_reports_count(fake_model):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         body = post_detect(client, fake_model, [GOOD_FACE, SECOND_FACE])
         assert body["faces"] == 2
         assert "crop_rect" not in body
@@ -137,7 +173,7 @@ def test_detect_multi_face_reports_count(fake_model):
 
 
 def test_detect_profile_face_withholds_crop_rect(fake_model):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         body = post_detect(client, fake_model, [WIDE_FACE])
         assert body["faces"] == 1
         assert body["face"]["box"] == WIDE_FACE["box"]
@@ -148,7 +184,7 @@ def test_detect_profile_face_withholds_crop_rect(fake_model):
 
 
 def test_detect_occluded_face_withholds_crop_rect(fake_model):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         body = post_detect(client, fake_model, [OCCLUDED_FACE])
         assert "crop_rect" not in body
         assert any("关键点" in issue for issue in body["quality"]["issues"])
@@ -156,7 +192,7 @@ def test_detect_occluded_face_withholds_crop_rect(fake_model):
 
 
 def test_detect_good_face_returns_crop_rect(fake_model):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         body = post_detect(client, fake_model, [GOOD_FACE])
         assert body["faces"] == 1
         assert body["quality"]["issues"] == []
@@ -166,16 +202,36 @@ def test_detect_good_face_returns_crop_rect(fake_model):
         assert left + w / 2 == pytest.approx(300, abs=0.5)
 
 
+def test_detect_withholds_crop_when_top_margin_would_be_minus_104(fake_model):
+    rect = compute_crop_rect(600, 800, TOP_MARGIN_FACE["box"], (295, 413))
+    assert rect[1] == pytest.approx(-104.0)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        body = post_detect(client, fake_model, [TOP_MARGIN_FACE])
+        assert "crop_rect" not in body
+        assert any("头顶余量不足" in issue for issue in body["quality"]["issues"])
+        assert "手动裁剪" in body["message"]
+
+
+def test_auto_render_rejects_crop_with_negative_top_margin(fake_model):
+    fake_model.faces = [TOP_MARGIN_FACE]
+    with pytest.raises(FaceDetectionError) as exc:
+        render_single(portrait_png(), "p.png", AUTO)
+    assert "头顶余量不足" in str(exc.value)
+    assert "手动裁剪" in str(exc.value)
+    assert fake_model.matte_calls == []
+
+
 # ---------------------------------------------------------------- 自动模式拒绝
 @pytest.mark.parametrize("faces,needle", [
     ([], "未检测到人脸"),
     ([GOOD_FACE, SECOND_FACE], "2 张人脸"),
     ([WIDE_FACE], "无法可靠自动构图"),
+    ([TILTED_FACE], "人脸倾斜角度过大"),
     ([CLIPPED_FACE], "贴边"),
     ([OCCLUDED_FACE], "关键点"),
 ])
 def test_auto_render_refuses_without_fake_success(fake_model, faces, needle):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         job = render(client, fake_model, faces, AUTO)
         assert job["status"] == "done"
         assert job["ok_count"] == 0 and job["failed_count"] == 1
@@ -191,7 +247,7 @@ def test_auto_render_refuses_without_fake_success(fake_model, faces, needle):
 # ---------------------------------------------------------------- 手动裁剪兜底
 @pytest.mark.parametrize("faces", [[], [GOOD_FACE, SECOND_FACE], [WIDE_FACE], [OCCLUDED_FACE]])
 def test_manual_rect_makes_output_for_every_edge_case(fake_model, faces):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         job = render(client, fake_model, faces, MANUAL)
         assert job["status"] == "done"
         assert job["ok_count"] == 1
@@ -208,7 +264,7 @@ def test_manual_rect_makes_output_for_every_edge_case(fake_model, faces):
 def test_manual_rect_clamped_in_single_mode(fake_model):
     """单张手动裁剪沿用旧契约：越界部分收敛到图内，不报错。"""
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         job = render(client, fake_model, [], {**MANUAL, "crop_rect": "500,700,300,300"})
         assert job["ok_count"] == 1
         assert (job["results"][0]["width"], job["results"][0]["height"]) == (295, 413)
@@ -219,3 +275,13 @@ def test_render_single_auto_gate_blocks_profiled_face(fake_model):
     with pytest.raises(FaceDetectionError) as exc:
         render_single(portrait_png(), "p.png", AUTO)
     assert "无法可靠自动构图" in str(exc.value)
+
+
+def test_render_single_reports_source_size_and_rejects_mismatch(fake_model):
+    manual = {**MANUAL, "crop_rect": [150, 120, 300, 400]}
+    result = render_single(portrait_png(), "p.png", manual)
+    assert result["source_size"] == (600, 800)
+    with pytest.raises(InvalidInputError, match="同尺寸"):
+        render_single(portrait_png(1000, 1000), "square.png", manual,
+                      expected_source_size=(600, 800))
+    assert fake_model.matte_calls == [(295, 413)]

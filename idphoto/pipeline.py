@@ -6,6 +6,7 @@ import time
 
 from .errors import FaceDetectionError, IdPhotoError, InvalidInputError, JobCanceled
 from .imaging import (
+    assess_crop_rect,
     assess_face_quality,
     compute_crop_rect,
     composite_on_color,
@@ -63,7 +64,13 @@ def parse_manual_rect(
     return (x, y, w, h)
 
 
-def render_single(file_bytes: bytes, filename: str, params: dict, job_id: str | None = None) -> dict:
+def render_single(
+    file_bytes: bytes,
+    filename: str,
+    params: dict,
+    job_id: str | None = None,
+    expected_source_size: tuple[int, int] | None = None,
+) -> dict:
     """处理单个文件，返回结果字典（含 bytes）。"""
 
     size = parse_size_spec(params.get("size_spec", "preset:一寸"), params.get("dpi", 300))
@@ -84,6 +91,12 @@ def render_single(file_bytes: bytes, filename: str, params: dict, job_id: str | 
     _stage(job_id, "验证输入")
     _check_cancel(job_id)
     img = decode_image(file_bytes, filename)
+    if expected_source_size is not None and img.size != expected_source_size:
+        raise InvalidInputError(
+            f"{filename}：批量手动模式要求各图与首张成功图片同尺寸；"
+            f"首张为 {expected_source_size[0]}×{expected_source_size[1]}px，"
+            f"本张为 {img.width}×{img.height}px，请改用自动模式或单张处理"
+        )
 
     if mode == "auto":
         _stage(job_id, "人脸检测")
@@ -106,6 +119,12 @@ def render_single(file_bytes: bytes, filename: str, params: dict, job_id: str | 
         rect = compute_crop_rect(
             img.width, img.height, faces[0]["box"], (size.width_px, size.height_px)
         )
+        crop_issues = assess_crop_rect(rect, img.width, img.height)
+        if crop_issues:
+            raise FaceDetectionError(
+                f"{filename}：建议裁剪框超出图像范围（{'；'.join(crop_issues)}）；"
+                "请在预览图中改用「手动裁剪」圈出人像后重试。"
+            )
     else:
         rect = parse_manual_rect(
             params.get("crop_rect"),
@@ -141,6 +160,7 @@ def render_single(file_bytes: bytes, filename: str, params: dict, job_id: str | 
         "format": fmt,
         "padded": padded,
         "source": size.source,
+        "source_size": img.size,
     }
 
 
@@ -155,11 +175,21 @@ def run_job(files: list[tuple[str, bytes]], params: dict, job_id: str) -> None:
     JOBS.update(job_id, status="running", stage="排队")
     results: list[dict] = []
     total = 0
+    expected_source_size: tuple[int, int] | None = None
     try:
         for name, data in files:
             _check_cancel(job_id)
+            render_params = dict(params)
             try:
-                r = render_single(data, name, params, job_id)
+                r = render_single(
+                    data,
+                    name,
+                    render_params,
+                    job_id,
+                    expected_source_size=expected_source_size,
+                )
+                if expected_source_size is None and params.get("strict_manual_bounds"):
+                    expected_source_size = r["source_size"]
                 total += len(r["bytes"])
                 if total > MAX_TOTAL_RESULT_BYTES:
                     raise InvalidInputError("批量结果超过 120MB 上限，请减少文件数量或改用单张处理")

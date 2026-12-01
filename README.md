@@ -1,7 +1,7 @@
 # IDPhoto-Mini
 
 本地证件照制作工具（源码首版）：输入一张人像，输出常见尺寸与背景色的证件照。
-**只做本地图像处理**——不做云端人脸识别、身份验证或真实证件审核，图片不上传任何第三方服务。
+**默认只做本地图像处理**——不做云端人脸识别、身份验证或真实证件审核；只有显式使用 CLI `--allow-remote` 才可向非本机服务发送图片。
 
 > **当前状态：`MODEL_TESTED`**
 > 源码、自动化测试与开发模式冒烟已完成；已下载官方权重并跑通真实 MTCNN+MODNet 推理，
@@ -11,11 +11,11 @@
 ## 功能（首版）
 
 1. 导入本地人像，预览人脸区域与建议裁剪框（检测失败可手动裁剪）。
-2. 预设一寸/二寸等常见尺寸（取自官方公开预设），支持自定义像素与 DPI、毫米换算。
+2. 预设一寸/二寸等常见尺寸（取自官方公开预设），支持自定义像素与 DPI、毫米换算；尺寸与底色由 `config/templates.json` JSON 驱动，配置说明见 [docs/TEMPLATES.md](docs/TEMPLATES.md)。
 3. 白/蓝/红/黑/深蓝/浅灰背景替换，纯色填充 + 可选边缘柔化。
 4. 单个或批量（≤20 张）同参数处理：逐文件状态、部分失败不影响已成功结果，多张结果打包 ZIP，也可按序号单张下载。
 5. 结果区展示内联缩略预览（首张成功产物必显示），保留下载链接与尺寸/DPI/格式/体积元信息。
-6. 人脸检测失败时明确提示手动裁剪，绝不静默输出错误照片：无脸、多脸、贴边裁切、大角度侧脸/遮挡（无可信关键点）都会拒绝自动构图。
+6. 人脸检测失败时明确提示手动裁剪，绝不静默输出错误照片：无脸、多脸、贴边裁切、大角度侧脸/遮挡、眼线倾斜超过 15° 或建议裁剪框越界都会拒绝自动构图。
 7. 无权重时服务照常启动，但 UI 明确显示 `NOT_READY`，渲染接口返回 503。批量手动裁剪要求各图与首图同尺寸，否则逐文件明确报错。
 
 ## 安装
@@ -38,7 +38,7 @@ python scripts/download_models.py --force    # 覆盖已有
 
 - GitHub 下载不畅时使用官方镜像：<https://swanhub.co/ZeYiLin/HivisionIDPhotos_models/tree/main>
 - MTCNN 权重随 `mtcnn-runtime` wheel 内置，无需单独下载。
-- 权重不入库、不随安装包分发；清单与许可见 [docs/MODELS.md](docs/MODELS.md)。
+- 权重不入库、不随安装包分发；下载脚本先写 `.part`，硬校验字节数与 SHA256 后才替换正式权重；校验失败（包括 `--force`）保留旧权重并明确报错。清单与许可见 [docs/MODELS.md](docs/MODELS.md)。
 - **不使用** `hivision_modnet` 权重（上游未单独明示许可）。
 
 ## 启动与最小使用
@@ -56,7 +56,7 @@ python -m idphoto        # 默认 http://127.0.0.1:8765 ，仅监听本机
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/status` | 就绪状态、缺失权重、`weights_dir`/`data_dir`、模型清单 |
-| GET | `/api/presets` | 尺寸/底色预设 |
+| GET | `/api/presets` | 尺寸/底色预设；含 `reference_dpi`、像素物理毫米与独立 nominal 毫米，详见 [docs/TEMPLATES.md](docs/TEMPLATES.md) |
 | POST | `/api/detect` | 人脸检测 + 建议裁剪框；无脸/多脸/侧脸遮挡时返回 `quality.issues` 与中文提示，不返回 `crop_rect` |
 | POST | `/api/render` | 创建渲染任务（multipart，支持多文件），返回 `job_id`；参数错误前置 400 |
 | GET | `/api/jobs/{id}` | 任务状态/阶段/逐文件结果（`status`、`ok_count`、`failed_count`） |
@@ -66,6 +66,8 @@ python -m idphoto        # 默认 http://127.0.0.1:8765 ，仅监听本机
 
 错误格式统一为 `{"error": {"code": "...", "message": "中文说明"}}`。人脸边界规则见
 [docs/FACE-BOUNDARIES.md](docs/FACE-BOUNDARIES.md)。
+
+写请求（POST/PUT/PATCH/DELETE）默认要求 loopback Host；带 `Origin` 时还必须是合法 HTTP(S) 同源地址（scheme、hostname 与有效端口一致）。无 Origin 的本机 CLI 仍允许。`IDPHOTO_ALLOW_NONLOCAL_ORIGIN=1` 可显式放开非本机 Host 检查，但不会放开跨源 Origin；默认拒绝跨源写请求（403 `FORBIDDEN`）。
 
 ## 测试
 
@@ -81,7 +83,7 @@ pytest
 批量、人脸边界与导出矩阵均使用 `tests/conftest.py` 的 fake 模型（真实权重不加载），
 合成图验证裁剪与导出，不依赖真实人像。
 
-本机已放置权重时，3 个 `NOT_READY` 用例按设计跳过（97 项收集 = 94 通过 + 3 跳过，0 失败）。
+本机已放置权重时，`NOT_READY` 用例按设计跳过。执行上方 `pytest` 命令后，以汇总中的通过/跳过/失败数量为准，不固定测试数量。
 `tests/test_desktop_version.py` 守护主仓与桌面壳三件套（`desktop/package.json`、
 `src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`）版本一致。
 
@@ -129,6 +131,7 @@ MTCNN 检出 1 张人脸；MODNet 抠图 alpha 均值 0.7352；单张总耗时�
 导出 `idphoto_295x413_300dpi.png`（180,555 B）与 `.jpg`（49,829 B），均为 295×413px / 300DPI。
 权重 SHA256 `07c308cf…84df9`（25,888,640 B），逐项证据见该目录下的 `metrics.json`
 与 `inference.log`；服务链路（`/api/status` `ready=true`、`/api/detect`、`/api/render`）同图复验通过。
+> 证据快照说明：`metrics.json` / `inference.log` 生成于仓名迁移前，`weight.path` 仍写旧目录 `IDPhoto-Lite\weights\…`；当前仓为 `IDPhoto-Mini`，权重文件按现仓 `weights/` 解析，历史路径不影响复现。
 
 ## 显存与性能
 
@@ -146,8 +149,9 @@ MTCNN 检出 1 张人脸；MODNet 抠图 alpha 均值 0.7352；单张总耗时�
 
 ## 隐私边界
 
-- 全部处理在本地内存完成；服务默认只监听 `127.0.0.1`，无对外上传入口。
-- 不提供、也不计划提供云端识别/审核能力。
+- 默认在本机内存与回环服务中处理；远程服务发现仅允许 `127.0.0.1`/`localhost`/`::1`，拒绝 `file` 等 scheme 与 URL userinfo。
+- 只有显式 `--allow-remote` 才可向非本机 HTTP(S) 服务发送图片；未授权时 CLI 明确警告并回退直调，不发出请求。
+- 不提供、也不计划提供云端识别/审核能力；远程任务记录只存文件/目录 basename、服务 origin 与输出文件名，不存图片字节或绝对路径。
 
 ## 已知限制（首版）
 
@@ -159,6 +163,7 @@ MTCNN 检出 1 张人脸；MODNet 抠图 alpha 均值 0.7352；单张总耗时�
 - 人脸边界（无脸/多脸/侧脸/遮挡/贴边）只用 mock 检测结果验证了拒绝与手动兜底，
   真实 MTCNN 在这些场景下的检出表现待 R5-B 串行回归。
 - MTCNN 在低分辨率/强噪点老照片上依赖默认阈值；漏检时按设计转「手动裁剪」，不会伪造结果。
+- 本次 `canvasPos` 显示尺寸换算与预设 change 清空自定义值仅为静态代码改动；未运行浏览器、Playwright、内置浏览器或 GUI，UI 行为未验证。
 
 ## CLI（全局命令）
 
@@ -177,10 +182,10 @@ idphoto system health --json
 idphoto serve --port 8765          # 独立服务；端口写入 %LOCALAPPDATA%\IDPhoto-Mini\data\.server_port
 ```
 
-- `--json` 可写在任意位置；stdout 只输出稳定 JSON 信封（`ok/command/data` 或 `ok/error/error_code`），日志与降级原因走 stderr。
+- `--json`、`--no-remote`、`--server`、`--allow-remote` 可写在任意位置；stdout 只输出稳定 JSON 信封（`ok/command/data` 或 `ok/error/error_code`），日志与降级原因走 stderr。
 - 退出码：`0` 成功 / `1` 业务失败 / `2` 用法错误 / `3` 未就绪（缺权重、人脸不可靠）。
-- `detect/render/batch` 默认尝试复用常驻服务（显式 `--server` > `IDPHOTO_CLI_SERVER` > 端口文件，2s 探测）；`--no-remote` 强制直调。六种失败原因均回落直调。
-- 产物固定落 `outputs/`（`-o` 可改）；任务元数据落 `data/cli_jobs.json`，使 `jobs` 跨命令可查。
+- `detect/render/batch` 默认尝试复用常驻服务（显式 `--server` > `IDPHOTO_CLI_SERVER` > 端口文件，2s 探测）；`--no-remote` 强制直调。远程发现默认只允许 loopback，非本机地址须显式 `--allow-remote`；未授权或六种远程失败均带明确警告回落直调。
+- 产物固定落 `outputs/`（`-o` 可改）；任务元数据落 `data/cli_jobs.json`，使 `jobs` 跨命令可查。远程记录不保存绝对路径或图片字节。
 - 人脸不可靠时 CLI 返回 `NOT_READY(3)` 并提示 `--mode manual --crop-rect x,y,w,h`，不会交付空图。
 - 详细决策与边界见 [docs/ADR-CLI-AND-UPDATE.md](docs/ADR-CLI-AND-UPDATE.md)。
 

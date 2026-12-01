@@ -38,8 +38,13 @@
 
 ```powershell
 python scripts/download_models.py            # 下载 MODNet ONNX 到 weights/
-python scripts/download_models.py --force    # 覆盖已有
+python scripts/download_models.py --force    # 覆盖已有（仍执行完整校验）
 ```
+
+脚本与 `config/models.json` 记录同一字节数 `25,888,640` 与 SHA256
+`07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9`。
+下载先写入 `*.part`，在 `replace` 到正式权重前硬校验字节数和 SHA256；任一不一致都会删除临时文件、
+明确报错并保留旧权重。`--force` 只允许重新下载，不能绕过校验。已有权重且未加 `--force` 时直接跳过。
 
 GitHub Release 直连若因 TLS 吊销检查失败或大文件传输中断，可对**同一官方 URL**使用
 `curl -L --ssl-no-revoke ...` 并以 `Range` 分片下载后按顺序拼接，再校验字节数与 SHA256

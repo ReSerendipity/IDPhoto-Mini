@@ -12,6 +12,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = REPO_ROOT / "config" / "models.json"
+TEMPLATES_PATH = REPO_ROOT / "config" / "templates.json"
 
 
 def _env_path(name: str, default: Path) -> Path:

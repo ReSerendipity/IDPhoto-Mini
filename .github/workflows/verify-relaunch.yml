@@ -119,5 +119,5 @@ jobs:
             } else { Start-Sleep -Seconds 5 }
           }
           if (-not $ok) {
-            Write-Warning '服务 2 分钟内未就绪（runner 可能缺权重；壳进程自动重启已证明第 7 步成立）'
+            throw 'FAIL: 服务 2 分钟内未就绪（HTTP 200 即服务健康；runner 缺权重仍可返回 200）'
           }

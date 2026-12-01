@@ -20,6 +20,8 @@ from .paths import WEIGHTS_DIR
 
 MODNET_FILENAME = "modnet_photographic_portrait_matting.onnx"
 MODNET_INPUT_SIZE = 512
+MAX_DETECTION_SIDE = 512
+MIN_FACE_SCORE = 0.9
 
 logger = logging.getLogger("idphoto.models")
 
@@ -158,13 +160,26 @@ class ModelManager:
         return self._detector
 
     def detect_faces(self, image: Image.Image) -> list[dict]:
-        """返回 [{'box': [x1,y1,x2,y2], 'landmarks': [[x,y]×5] | None}, ...]。"""
+        """返回 [{'box': [x1,y1,x2,y2], 'score': float, 'landmarks': ...}, ...]。
+
+        仅缩小长边超过 512px 的检测输入；检测框与关键点始终还原到原图坐标。
+        """
 
         self.ensure_ready()
         detector = self._get_detector()
+        rgb_image = image.convert("RGB")
+        scale = 1.0
+        if max(rgb_image.size) > MAX_DETECTION_SIDE:
+            scale = MAX_DETECTION_SIDE / max(rgb_image.size)
+            source_w, source_h = rgb_image.size
+            detection_size = (
+                max(1, int(round(source_w * scale))),
+                max(1, int(round(source_h * scale))),
+            )
+            rgb_image = rgb_image.resize(detection_size, Image.Resampling.BILINEAR)
         # mtcnn-runtime 的 detect() 按 BGR 输入约定内部转 RGB；此处显式转换，
         # 避免把 RGB 数组当作 BGR 送入而错换通道。
-        rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
+        rgb = np.asarray(rgb_image, dtype=np.uint8)
         arr = rgb[:, :, ::-1].copy()
         try:
             with self._lock:
@@ -185,16 +200,25 @@ class ModelManager:
             return faces
         if rows.ndim == 1:
             rows = rows.reshape(1, -1)
+        restore = 1.0 / scale
         for idx in range(rows.shape[0]):
             vals = rows[idx].reshape(-1)
-            if len(vals) < 4:
+            if len(vals) < 5:
                 continue
-            x1, y1, x2, y2 = (float(v) for v in vals[:4])
+            if not np.isfinite(vals[:5]).all():
+                continue
+            score = float(vals[4])
+            if score < MIN_FACE_SCORE:
+                continue
+            x1, y1, x2, y2 = (float(v) * restore for v in vals[:4])
             if x2 <= x1 or y2 <= y1:
                 continue
             lm = None
             if landmarks is not None and idx < len(landmarks):
-                pts = np.asarray(landmarks[idx], dtype=float).reshape(-1, 2)
-                lm = [[float(p[0]), float(p[1])] for p in pts]
-            faces.append({"box": [x1, y1, x2, y2], "landmarks": lm})
+                vals_lm = np.asarray(landmarks[idx], dtype=float).reshape(-1)
+                # mtcnn-runtime 的 Nx10 布局为 x1..x5,y1..y5，不是交错的 (x,y) 对。
+                if vals_lm.size == 10:
+                    xs, ys = vals_lm[:5], vals_lm[5:10]
+                    lm = [[float(x) * restore, float(y) * restore] for x, y in zip(xs, ys)]
+            faces.append({"box": [x1, y1, x2, y2], "score": score, "landmarks": lm})
         return faces

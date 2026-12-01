@@ -12,10 +12,17 @@ from typing import Any
 
 from . import __version__
 from .errors import FaceDetectionError, InvalidInputError
-from .imaging import assess_face_quality, compute_crop_rect, decode_image
+from .imaging import assess_crop_rect, assess_face_quality, compute_crop_rect, decode_image
 from .models import ENGINE_DISPATCH, MODNET_FILENAME, ModelManager
 from .paths import CONFIG_PATH, REPO_ROOT
-from .sizes import BACKGROUND_COLORS, MM_PRESETS, OFFICIAL_PRESETS_PX, normalize_hex, parse_size_spec
+from .sizes import (
+    BACKGROUND_COLORS,
+    MM_PRESETS,
+    OFFICIAL_PRESETS_PX,
+    TEMPLATES,
+    normalize_hex,
+    parse_size_spec,
+)
 
 MAX_BATCH_FILES = 20
 MAX_FEATHER = 20.0
@@ -24,8 +31,16 @@ MAX_FEATHER = 20.0
 def presets_payload() -> dict[str, Any]:
     """与 /api/presets 完全一致的数据结构。"""
     return {
+        "reference_dpi": TEMPLATES.reference_dpi,
         "sizes_px": [
-            {"name": k, "width": v[0], "height": v[1]} for k, v in OFFICIAL_PRESETS_PX.items()
+            {
+                "name": k,
+                "width": v[0],
+                "height": v[1],
+                "physical_width_mm": round(v[0] / TEMPLATES.reference_dpi * 25.4, 2),
+                "physical_height_mm": round(v[1] / TEMPLATES.reference_dpi * 25.4, 2),
+            }
+            for k, v in OFFICIAL_PRESETS_PX.items()
         ],
         "sizes_mm": [
             {"name": k, "width_mm": v[0], "height_mm": v[1]} for k, v in MM_PRESETS.items()
@@ -95,10 +110,21 @@ def detect_payload(data: bytes, filename: str, size_spec: str, dpi: int) -> dict
                 + "。请在预览中使用「手动裁剪」圈出人像区域。"
             )
         else:
-            payload["crop_rect"] = compute_crop_rect(
+            rect = compute_crop_rect(
                 img.width, img.height, face["box"], (size.width_px, size.height_px)
             )
-            payload["message"] = ""
+            crop_issues = assess_crop_rect(rect, img.width, img.height)
+            if crop_issues:
+                issues.extend(crop_issues)
+                payload["quality"] = {"issues": issues}
+                payload["message"] = (
+                    "检测到 1 张人脸，但建议裁剪框超出图像范围："
+                    + "；".join(crop_issues)
+                    + "。请在预览中使用「手动裁剪」圈出人像区域。"
+                )
+            else:
+                payload["crop_rect"] = rect
+                payload["message"] = ""
     elif not faces:
         payload["message"] = "未检测到人脸，无法自动定位；请在预览中使用「手动裁剪」圈出人像区域。"
     else:

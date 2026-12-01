@@ -1,6 +1,6 @@
 """IDPhoto-Mini CLI：argparse 命令族 + 远程/直调编排 + 统一退出码。
 
-`--json`、`--no-remote`、`--server` 在 argparse 之前从 argv 预提取，任意位置生效。
+`--json`、`--no-remote`、`--server`、`--allow-remote` 在 argparse 之前从 argv 预提取，任意位置生效。
 JSON 模式在导入业务模块前隔离 stdout，保证输出严格可被 json.loads 解析。
 """
 
@@ -51,6 +51,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json", action="store_true", help="输出稳定 JSON 信封到 stdout")
     parser.add_argument("--no-remote", action="store_true", help="强制直调，不复用常驻服务")
     parser.add_argument("--server", default=None, help="常驻服务地址（如 http://127.0.0.1:8765）")
+    parser.add_argument("--allow-remote", action="store_true",
+                        help="显式允许向非本机 HTTP(S) 服务发送图片")
 
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -117,11 +119,12 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def preextract(argv: list[str]) -> tuple[list[str], bool, bool, str | None]:
+def preextract(argv: list[str]) -> tuple[list[str], bool, bool, str | None, bool]:
     """预提取全局开关：即使写在子命令后也生效。"""
     raw: list[str] = []
     as_json = False
     no_remote = False
+    allow_remote = False
     server: str | None = None
     i = 0
     while i < len(argv):
@@ -130,6 +133,8 @@ def preextract(argv: list[str]) -> tuple[list[str], bool, bool, str | None]:
             as_json = True
         elif arg == "--no-remote":
             no_remote = True
+        elif arg == "--allow-remote":
+            allow_remote = True
         elif arg == "--server":
             i += 1
             if i >= len(argv):
@@ -142,7 +147,7 @@ def preextract(argv: list[str]) -> tuple[list[str], bool, bool, str | None]:
         i += 1
     if server is not None and not server.strip():
         raise InvalidInputError("--server 地址不能为空")
-    return raw, as_json, no_remote, server
+    return raw, as_json, no_remote, server, allow_remote
 
 
 def _render_options(args: argparse.Namespace) -> dict[str, Any]:
@@ -164,7 +169,7 @@ def _try_remote(args: argparse.Namespace, direct: Callable[[], dict[str, Any]],
     from . import remote
 
     try:
-        url = remote.discover_server(args.server)
+        url = remote.discover_server(args.server, allow_remote=args.allow_remote)
         return remote_call(url)
     except remote.RemoteError as exc:
         warning(f"远程路径降级（{exc.reason}）：{exc}；改用直调", as_json)
@@ -222,7 +227,7 @@ def _dispatch(args: argparse.Namespace, as_json: bool) -> dict[str, Any]:
         url: str | None = None
         if row is None and not args.no_remote:
             try:
-                url = args.server or remote.discover_server()
+                url = remote.discover_server(args.server, allow_remote=args.allow_remote)
             except remote.RemoteError as exc:
                 warning(f"未发现常驻服务（{exc.reason}），改查本地任务记录", as_json)
 
@@ -254,12 +259,20 @@ def _dispatch(args: argparse.Namespace, as_json: bool) -> dict[str, Any]:
         return local_job()
 
     if cmd == "presets":
-        payload = remote.presets(args.server or remote.discover_server()) \
-            if not args.no_remote and args.server else service.core.presets_payload()
+        def direct_presets() -> dict[str, Any]:
+            return service.core.presets_payload()
+
+        def remote_presets(url: str) -> dict[str, Any]:
+            return remote.presets(url)
+
+        payload = _try_remote(args, direct_presets, remote_presets, as_json) \
+            if not args.no_remote and args.server else direct_presets()
         if args.action == "list":
             return {k: v for k, v in payload.items() if args.kind == "all" or k == args.kind}
         found: dict[str, Any] = {}
         for key, values in payload.items():
+            if not isinstance(values, list):
+                continue
             if args.kind != "all" and key != args.kind:
                 continue
             hits = [v for v in values if str(v.get("name", "")).lower() == args.name.lower()]
@@ -335,7 +348,8 @@ def _failed_result(exc: Exception, command: str) -> Result:
     return result
 
 
-def _main_impl(raw: list[str], as_json: bool, server: str | None, no_remote: bool) -> int:
+def _main_impl(raw: list[str], as_json: bool, server: str | None, no_remote: bool,
+               allow_remote: bool) -> int:
     from . import service  # noqa: F401 - 提前导入，便于失败时也走统一异常收口
 
     parser = build_parser()
@@ -345,6 +359,7 @@ def _main_impl(raw: list[str], as_json: bool, server: str | None, no_remote: boo
         return 2 if exc.code else 0
     args.server = server
     args.no_remote = no_remote
+    args.allow_remote = allow_remote
     command = args.command if isinstance(args.command, str) else "unknown"
     command = {"model": "models"}.get(command, command)  # argparse 别名保留原字符串
     args.command = command
@@ -363,7 +378,7 @@ def main(argv: list[str] | None = None) -> int:
                             stream=sys.stderr)
     raw = list(sys.argv[1:] if argv is None else argv)
     try:
-        raw, as_json, no_remote, server = preextract(raw)
+        raw, as_json, no_remote, server, allow_remote = preextract(raw)
     except InvalidInputError as exc:
         print(f"错误: {exc}", file=sys.stderr)
         return 2
@@ -372,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
 
         begin_json_mode()
         try:
-            return _main_impl(raw, as_json, server, no_remote)
+            return _main_impl(raw, as_json, server, no_remote, allow_remote)
         finally:
             end_json_mode()
-    return _main_impl(raw, as_json, server, no_remote)
+    return _main_impl(raw, as_json, server, no_remote, allow_remote)

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from idphoto.models import ModelManager
 from idphoto.server import app
 
-client = TestClient(app)
+client = TestClient(app, base_url="http://127.0.0.1")
 
 
 def _model_ready() -> bool:

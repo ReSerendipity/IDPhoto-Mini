@@ -140,11 +140,30 @@ async function refreshStatus() {
 }
 async function loadPresets() {
   const p = await (await fetch("/api/presets")).json();
-  $("sizePreset").innerHTML = p.sizes_px.map(s =>
-    `<option value="preset:${s.name}">${s.name} · ${s.width}×${s.height}px</option>`).join("");
-  $("bgRadios").innerHTML = p.backgrounds.map((b, i) =>
-    `<label><input type="radio" name="bg" value="${b.hex}" ${i === 0 ? "checked" : ""} />${b.name}</label>`).join("") +
-    `<label><input type="radio" name="bg" value="custom" />自定义</label>`;
+  const sizeSelect = $("sizePreset");
+  sizeSelect.replaceChildren();
+  p.sizes_px.forEach((s, i) => {
+    const option = document.createElement("option");
+    option.value = `preset:${s.name}`;
+    option.textContent = `${s.name} · ${s.width}×${s.height}px`;
+    option.selected = i === 0;
+    sizeSelect.append(option);
+  });
+
+  const bgRadios = $("bgRadios");
+  bgRadios.replaceChildren();
+  const appendBgRadio = (value, text, checked) => {
+    const label = document.createElement("label");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "bg";
+    radio.value = value;
+    radio.checked = checked;
+    label.append(radio, document.createTextNode(text));
+    bgRadios.append(label);
+  };
+  p.backgrounds.forEach((b, i) => appendBgRadio(b.hex, b.name, i === 0));
+  appendBgRadio("custom", "自定义", false);
 }
 
 /* ---------------- 画布 ---------------- */
@@ -183,10 +202,13 @@ function draw() {
   }
 }
 function canvasPos(e) {
-  const r = $("cv").getBoundingClientRect();
+  const cv = $("cv"), r = cv.getBoundingClientRect();
   const cx = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
   const cy = (e.touches ? e.touches[0].clientY : e.clientY) - r.top;
-  return { x: cx / state.scale, y: cy / state.scale };
+  // 同时考虑 CSS 显示尺寸与画布 intrinsic 尺寸；布局尚未完成时安全回退。
+  const displayRatio = r.width > 0 && cv.width > 0 ? cv.width / r.width : 1;
+  const scale = state.scale > 0 ? state.scale : 1;
+  return { x: cx * displayRatio / scale, y: cy * displayRatio / scale };
 }
 $("cv").addEventListener("mousedown", (e) => {
   if ($("mode").value !== "manual" || !state.img) return;
@@ -373,8 +395,9 @@ function showMsg(text, kind) { const m = $("msg"); m.textContent = text; m.class
 function setBusy(b) { $("detectBtn").disabled = b; }
 
 $("sizePreset").addEventListener("change", () => {
-  const m = /^preset:(.+)$/.exec($("sizePreset").value);
-  if (!m) return;
+  // 自定义像素一旦填写会遮蔽下拉框；选择预设时必须清空旧值。
+  $("customW").value = "";
+  $("customH").value = "";
 });
 refreshStatus();
 loadPresets().catch(() => {});

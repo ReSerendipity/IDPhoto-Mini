@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "reference_dpi": 300,
+  "sizes": [
+    {
+      "name": "样例·一寸对比",
+      "width_px": 295,
+      "height_px": 413,
+      "width_mm": 25.0,
+      "height_mm": 35.0
+    },
+    {
+      "name": "样例·方形对比",
+      "width_px": 600,
+      "height_px": 600,
+      "width_mm": 51.0,
+      "height_mm": 51.0
+    },
+    {
+      "name": "样例·横幅对比",
+      "width_px": 600,
+      "height_px": 400
+    }
+  ],
+  "backgrounds": [
+    {
+      "name": "样例·青色",
+      "hex": "#00ffff"
+    },
+    {
+      "name": "样例·洋红",
+      "hex": "#ff00ff"
+    },
+    {
+      "name": "样例·柠檬黄",
+      "hex": "#ffff00"
+    }
+  ]
+}

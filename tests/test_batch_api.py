@@ -61,7 +61,7 @@ def start_batch(client: TestClient, items, data=None) -> dict:
 
 # ---------------------------------------------------------------- 批量成功
 def test_batch_two_files_zip_and_individual(fake_model):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         job = start_batch(client, [
             ("a.png", png_bytes(), "image/png"),
             ("b.png", png_bytes(), "image/png"),
@@ -109,7 +109,7 @@ def test_batch_two_files_zip_and_individual(fake_model):
 
 
 def test_batch_zip_dedupes_same_filename(fake_model):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         same = png_bytes()
         job = start_batch(client, [
             ("same.png", same, "image/png"),
@@ -125,7 +125,7 @@ def test_batch_zip_dedupes_same_filename(fake_model):
 
 # ------------------------------------------------------------ 部分失败保留成功
 def test_batch_partial_failure_keeps_success(fake_model):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         job = start_batch(client, [
             ("ok-1.png", png_bytes(), "image/png"),
             ("broken.txt", b"this is not an image" * 20, "text/plain"),
@@ -153,28 +153,30 @@ def test_batch_partial_failure_keeps_success(fake_model):
 
 
 def test_download_index_out_of_range(fake_model):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         job = start_batch(client, [("only.png", png_bytes(), "image/png")])
         resp = client.get(f"/api/jobs/{job['job_id']}/download?index=5")
         assert resp.status_code == 404
         assert resp.json()["error"]["code"] == "NOT_FOUND"
 
 
-def test_manual_batch_mixed_sizes_partial_failure(fake_model):
-    with TestClient(app) as client:
+def test_manual_batch_mixed_sizes_fail_even_when_both_contain_rect(fake_model):
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         job = start_batch(client, [
             ("tall.png", png_bytes(600, 800), "image/png"),
-            ("short.png", png_bytes(600, 500), "image/png"),
+            ("square.png", png_bytes(1000, 1000), "image/png"),
         ], default_data(mode="manual", crop_rect="100,100,400,500"))
         assert job["status"] == "done"
         assert job["ok_count"] == 1 and job["failed_count"] == 1
         assert job["results"][0]["ok"] is True
-        assert "手动裁剪框超出图像范围" in job["results"][1]["error"]
+        assert "同尺寸" in job["results"][1]["error"]
+        assert "600×800" in job["results"][1]["error"]
+        assert "1000×1000" in job["results"][1]["error"]
         assert client.get(f"/api/jobs/{job['job_id']}/download?index=1").status_code == 409
 
 
 def test_manual_batch_same_size_succeeds(fake_model):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         job = start_batch(client, [
             ("a.png", png_bytes(600, 800), "image/png"),
             ("b.png", png_bytes(600, 800), "image/png"),
@@ -185,7 +187,7 @@ def test_manual_batch_same_size_succeeds(fake_model):
 
 # ---------------------------------------------------------------- 缩略预览
 def test_thumb_endpoint_returns_small_jpeg(fake_model):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         job = start_batch(client, [("a.png", png_bytes(), "image/png")])
         resp = client.get(f"/api/jobs/{job['job_id']}/thumb?index=0")
         assert resp.status_code == 200
@@ -197,7 +199,7 @@ def test_thumb_endpoint_returns_small_jpeg(fake_model):
 
 
 def test_thumb_rejects_failed_or_missing_index(fake_model):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         job = start_batch(client, [
             ("ok.png", png_bytes(), "image/png"),
             ("bad.txt", b"nope" * 10, "text/plain"),
@@ -210,7 +212,7 @@ def test_thumb_rejects_failed_or_missing_index(fake_model):
 
 def test_download_and_thumb_require_done(fake_model):
     job = JOBS.create(1, params={})
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         for suffix in ("download", "thumb"):
             resp = client.get(f"/api/jobs/{job.id}/{suffix}")
             assert resp.status_code == 409
@@ -227,7 +229,7 @@ def test_download_and_thumb_require_done(fake_model):
     ({"mode": "turbo"}, "模式"),
 ])
 def test_render_rejects_bad_params_before_batch(fake_model, overrides, needle):
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         resp = client.post(
             "/api/render",
             files=uploads([("a.png", png_bytes(), "image/png")]),

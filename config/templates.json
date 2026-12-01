@@ -1,0 +1,140 @@
+{
+  "schema_version": 1,
+  "reference_dpi": 300,
+  "sizes": [
+    {
+      "name": "一寸",
+      "width_px": 295,
+      "height_px": 413,
+      "width_mm": 25.0,
+      "height_mm": 35.0
+    },
+    {
+      "name": "二寸",
+      "width_px": 413,
+      "height_px": 626,
+      "width_mm": 35.0,
+      "height_mm": 49.0
+    },
+    {
+      "name": "小一寸",
+      "width_px": 260,
+      "height_px": 378,
+      "width_mm": 22.0,
+      "height_mm": 32.0
+    },
+    {
+      "name": "小二寸",
+      "width_px": 413,
+      "height_px": 531,
+      "width_mm": 35.0,
+      "height_mm": 45.0
+    },
+    {
+      "name": "大一寸",
+      "width_px": 390,
+      "height_px": 567,
+      "width_mm": 33.0,
+      "height_mm": 48.0
+    },
+    {
+      "name": "大二寸",
+      "width_px": 413,
+      "height_px": 626
+    },
+    {
+      "name": "五寸",
+      "width_px": 1050,
+      "height_px": 1499,
+      "width_mm": 89.0,
+      "height_mm": 127.0
+    },
+    {
+      "name": "教师资格证",
+      "width_px": 295,
+      "height_px": 413
+    },
+    {
+      "name": "国家公务员考试",
+      "width_px": 295,
+      "height_px": 413
+    },
+    {
+      "name": "初级会计考试",
+      "width_px": 295,
+      "height_px": 413
+    },
+    {
+      "name": "英语四六级考试",
+      "width_px": 144,
+      "height_px": 192
+    },
+    {
+      "name": "计算机等级考试",
+      "width_px": 390,
+      "height_px": 567
+    },
+    {
+      "name": "研究生考试",
+      "width_px": 531,
+      "height_px": 709
+    },
+    {
+      "name": "社保卡",
+      "width_px": 358,
+      "height_px": 441
+    },
+    {
+      "name": "电子驾驶证",
+      "width_px": 260,
+      "height_px": 378
+    },
+    {
+      "name": "美国签证",
+      "width_px": 600,
+      "height_px": 600,
+      "width_mm": 51.0,
+      "height_mm": 51.0
+    },
+    {
+      "name": "日本签证",
+      "width_px": 295,
+      "height_px": 413,
+      "width_mm": 35.0,
+      "height_mm": 45.0
+    },
+    {
+      "name": "韩国签证",
+      "width_px": 413,
+      "height_px": 531,
+      "width_mm": 35.0,
+      "height_mm": 45.0
+    }
+  ],
+  "backgrounds": [
+    {
+      "name": "白色",
+      "hex": "#ffffff"
+    },
+    {
+      "name": "蓝色",
+      "hex": "#628bce"
+    },
+    {
+      "name": "红色",
+      "hex": "#d74532"
+    },
+    {
+      "name": "黑色",
+      "hex": "#000000"
+    },
+    {
+      "name": "深蓝色",
+      "hex": "#4b6190"
+    },
+    {
+      "name": "浅灰色",
+      "hex": "#f2f0f0"
+    }
+  ]
+}

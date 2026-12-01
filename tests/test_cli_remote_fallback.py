@@ -16,7 +16,8 @@ REASONS = ("UNAVAILABLE", "VERSION", "ENDPOINT", "NON_JSON", "TIMEOUT", "AUTH")
 
 @pytest.fixture()
 def no_port_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(remote, "discover_server", lambda explicit=None: "http://127.0.0.1:1")
+    monkeypatch.setattr(remote, "discover_server",
+                        lambda explicit=None, allow_remote=False: "http://127.0.0.1:1")
 
 
 @pytest.mark.parametrize("reason", REASONS)
@@ -93,7 +94,7 @@ def test_discover_server_priority(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(remote, "read_port", lambda: 18765)
     monkeypatch.setenv("IDPHOTO_CLI_SERVER", "http://127.0.0.1:28654")
     assert remote.discover_server() == "http://127.0.0.1:28654"
-    assert remote.discover_server("http://example.com") == "http://example.com"
+    assert remote.discover_server("http://example.com", allow_remote=True) == "http://example.com"
     monkeypatch.delenv("IDPHOTO_CLI_SERVER")
     assert remote.discover_server() == "http://127.0.0.1:18765"
 

@@ -2,7 +2,7 @@
 
 服务发现优先级：显式 --server > 环境变量 IDPHOTO_CLI_SERVER > data/.server_port。
 只让 detect / render / batch 默认尝试 HTTP；任何异常都带 reason 抛出，由 CLI 层
-按 6 类原因回落直调，行为不退化。CSRF 采用 double-submit 自适应探测。
+按 6 类原因回落直调，行为不退化。非本机地址必须显式授权，写请求由服务端同源中间件保护。
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import os
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -34,26 +35,56 @@ class RemoteError(RuntimeError):
         self.reason = reason
 
 
-def discover_server(explicit: str | None = None) -> str:
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def _server_origin(value: str, allow_remote: bool) -> str:
+    try:
+        parsed = urlsplit(value)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError as exc:
+        raise RemoteError(f"服务地址无效：{value}", "UNAVAILABLE") from exc
+    if (
+        parsed.scheme not in ("http", "https")
+        or not hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or (port is not None and not 1 <= port <= 65535)
+    ):
+        raise RemoteError(
+            "服务地址必须是带 http/https scheme 且不含 userinfo 的合法 URL",
+            "UNAVAILABLE",
+        )
+    hostname = hostname.lower().rstrip(".")
+    if not allow_remote and hostname not in LOOPBACK_HOSTS:
+        raise RemoteError(
+            f"拒绝向非本机服务发送图片：{hostname}；确认信任后显式加 --allow-remote",
+            "UNAVAILABLE",
+        )
+    host = f"[{hostname}]" if ":" in hostname else hostname
+    netloc = f"{host}:{port}" if port is not None else host
+    return urlunsplit((parsed.scheme, netloc, "", "", ""))
+
+
+def discover_server(explicit: str | None = None, allow_remote: bool = False) -> str:
+    """发现并校验服务 origin；未授权非本机地址在任何网络请求前拒绝。"""
+
     for candidate in (explicit, os.environ.get("IDPHOTO_CLI_SERVER", ""), read_port()):
         if not candidate:
             continue
-        # 端口文件里是纯数字，需补全为本机 HTTP 地址。
+        # 端口文件里是纯数字，始终指向 loopback。
         if isinstance(candidate, int) or str(candidate).isdigit():
-            return f"http://127.0.0.1:{candidate}"
-        return str(candidate).rstrip("/")
+            port = int(candidate)
+            if not 1 <= port <= 65535:
+                raise RemoteError(f"服务端口无效：{port}", "UNAVAILABLE")
+            return f"http://127.0.0.1:{port}"
+        return _server_origin(str(candidate), allow_remote)
     raise RemoteError("未指定服务地址，且端口文件不存在", "UNAVAILABLE")
 
 
 def _client(base_url: str, timeout: float = REQUEST_TIMEOUT) -> httpx.Client:
     return httpx.Client(base_url=base_url, timeout=timeout, trust_env=False)
-
-
-def _csrf_headers(response: httpx.Response) -> dict[str, str]:
-    token = response.headers.get("X-CSRF-Token")
-    if not token and "csrf_token=" in response.headers.get("Set-Cookie", ""):
-        token = response.headers["Set-Cookie"].split("csrf_token=", 1)[1].split(";", 1)[0]
-    return {"X-CSRF-Token": token, "Cookie": f"csrf_token={token}"} if token else {}
 
 
 def _reason_for(status: int) -> str:
@@ -93,13 +124,12 @@ def _request(
     method: str,
     path: str,
     *,
-    headers: dict[str, str] | None = None,
     files: Any = None,
     data: dict[str, str] | None = None,
     expect_json: bool = True,
 ) -> Any:
     try:
-        response = client.request(method, path, headers=headers, files=files, data=data)
+        response = client.request(method, path, files=files, data=data)
     except httpx.TimeoutException as exc:
         raise RemoteError(f"请求 {path} 超时", "TIMEOUT") from exc
     except Exception as exc:
@@ -139,10 +169,9 @@ def detect(base_url: str, file_path: str, size_spec: str, dpi: int) -> dict[str,
         raise InvalidInputError(f"输入文件不存在：{file_path}")
     with _client(base_url) as client:
         status = probe(base_url)
-        headers = _csrf_headers(client.get("/api/status"))
         with path.open("rb") as fh:
             payload = _request(
-                client, "POST", "/api/detect", headers=headers,
+                client, "POST", "/api/detect",
                 files={"file": (path.name, fh, "application/octet-stream")},
                 data={"size_spec": str(size_spec), "dpi": str(dpi)},
             )
@@ -177,9 +206,8 @@ def render(
     try:
         with _client(base_url) as client:
             status = probe(base_url)
-            headers = _csrf_headers(client.get("/api/status"))
             files = [("files", (fname, fh, "application/octet-stream")) for fname, fh in handles]
-            created = _request(client, "POST", "/api/render", headers=headers, files=files,
+            created = _request(client, "POST", "/api/render", files=files,
                                data=_render_form(options))
             job_id = str(created.get("job_id", "")) if isinstance(created, dict) else ""
             if not job_id:
@@ -210,7 +238,7 @@ def render(
                 if not skipped:
                     # download 是二进制端点，不能用统一 _request 的 JSON 分支。
                     try:
-                        response = client.get(f"/api/jobs/{job_id}/download", params={"index": index}, headers=headers)
+                        response = client.get(f"/api/jobs/{job_id}/download", params={"index": index})
                     except httpx.TimeoutException as exc:
                         raise RemoteError("下载结果超时", "TIMEOUT") from exc
                     except Exception as exc:
@@ -232,13 +260,21 @@ def render(
         for _, fh in handles:
             fh.close()
 
+    record_results = [
+        {**result, "output": Path(str(result["output"])).name} for result in results
+    ]
     record = job_store.create(
         "remote",
-        {"inputs": inputs, "output_dir": str(out_dir), "server": base_url,
-         "server_job_id": job_id, "params": _render_form(options)},
+        {
+            "inputs": [Path(name).name for name in inputs],
+            "output_dir": out_dir.name or ".",
+            "server": _server_origin(base_url, allow_remote=True),
+            "server_job_id": job_id,
+            "params": _render_form(options),
+        },
     )
     job_store.update(record["job_id"], status="done", finished_at=time.time(),
-                     results=results, failures=failures)
+                     results=record_results, failures=failures)
     payload = {
         "mode": "remote", "job_id": record["job_id"], "server_job_id": job_id,
         "server_url": base_url, "server_version": status.get("version", ""),
@@ -259,8 +295,7 @@ def jobs_show(base_url: str, job_id: str) -> dict[str, Any]:
 def jobs_cancel(base_url: str, job_id: str) -> dict[str, Any]:
     probe(base_url)
     with _client(base_url) as client:
-        headers = _csrf_headers(client.get("/api/status"))
-        return _request(client, "POST", f"/api/jobs/{job_id}/cancel", headers=headers)
+        return _request(client, "POST", f"/api/jobs/{job_id}/cancel")
 
 
 def jobs_download(base_url: str, job_id: str, output_dir: str, index: int | None) -> dict[str, Any]:
@@ -272,8 +307,7 @@ def jobs_download(base_url: str, job_id: str, output_dir: str, index: int | None
     info = jobs_show(base_url, job_id)
     with _client(base_url) as client:
         try:
-            headers = _csrf_headers(client.get("/api/status"))
-            response = client.get(f"/api/jobs/{job_id}/download", params={"index": index} if index is not None else None, headers=headers)
+            response = client.get(f"/api/jobs/{job_id}/download", params={"index": index} if index is not None else None)
         except httpx.TimeoutException as exc:
             raise RemoteError("下载任务结果超时", "TIMEOUT") from exc
         except Exception as exc:
@@ -296,8 +330,7 @@ def jobs_thumb(base_url: str, job_id: str, index: int, output_path: str) -> dict
         raise InvalidInputError("缩略图输出路径不能为空")
     with _client(base_url) as client:
         try:
-            headers = _csrf_headers(client.get("/api/status"))
-            response = client.get(f"/api/jobs/{job_id}/thumb", params={"index": index}, headers=headers)
+            response = client.get(f"/api/jobs/{job_id}/thumb", params={"index": index})
         except httpx.TimeoutException as exc:
             raise RemoteError("下载缩略图超时", "TIMEOUT") from exc
         except Exception as exc:

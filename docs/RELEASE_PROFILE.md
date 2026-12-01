@@ -20,6 +20,8 @@
 - 就绪判据字段：`ready` / `missing_weights` / `weights_dir` / `data_dir` / `version`。
 - 壳轮询：500ms 间隔、单次 3s 超时、总超时 300s（可用 `IDPHOTO_STARTUP_TIMEOUT_SECS` 覆盖，仅测试用）；就绪后导航主窗口到 `http://127.0.0.1:<port>/`。
 - 缺权重：服务照常启动，页面顶部 `NOT_READY · 权重缺失` 横幅显示 `weights_dir` 与放置指南；渲染接口返回 503，绝不伪造推理结果。
+- watchdog 自动重启同样读取 `status.ready`：HTTP 200 但缺权重时发送 `NOT_READY`/`missing_weights`，不再一律 `ready=true`。
+- relaunch 验收的 “Assert service healthy” 以 `/api/status` HTTP 200 为健康；2 分钟未就绪直接 `throw`，runner 缺权重不影响 HTTP 200 判定。
 
 ## 3. runtime 与模型边界
 

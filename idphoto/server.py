@@ -7,8 +7,9 @@ import io
 import os
 import time
 import zipfile
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, File, Form, UploadFile
+from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from . import __version__
@@ -54,6 +55,79 @@ def _map_error(exc: IdPhotoError) -> JSONResponse:
     if isinstance(exc, FaceDetectionError):
         return _err(422, "FACE_DETECTION", str(exc))
     return _err(500, "INTERNAL", str(exc))
+
+
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _authority(value: str) -> tuple[str, int | None] | None:
+    """解析 Host/Origin authority；拒绝 userinfo、路径与非法端口。"""
+
+    if not value or any(ch.isspace() for ch in value):
+        return None
+    try:
+        parsed = urlsplit("//" + value)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        not hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+        or (port is not None and not 1 <= port <= 65535)
+    ):
+        return None
+    return hostname.lower().rstrip("."), port
+
+
+@app.middleware("http")
+async def same_origin_write_guard(request: Request, call_next):
+    """本机同源写保护：CLI 可无 Origin，浏览器跨源写请求默认拒绝。"""
+
+    if request.method.upper() not in _WRITE_METHODS:
+        return await call_next(request)
+    host = _authority(request.headers.get("host", ""))
+    if host is None:
+        return _err(403, "FORBIDDEN", "Host 头无效")
+    allow_nonlocal = os.environ.get("IDPHOTO_ALLOW_NONLOCAL_ORIGIN") == "1"
+    if not allow_nonlocal and host[0] not in _LOOPBACK_HOSTS:
+        return _err(403, "FORBIDDEN", "仅允许本机 Host 发起写请求")
+
+    origin = request.headers.get("origin")
+    if origin:
+        try:
+            parsed = urlsplit(origin)
+            origin_host = parsed.hostname
+            origin_port = parsed.port
+        except ValueError:
+            return _err(403, "FORBIDDEN", "Origin 头无效")
+        if (
+            parsed.scheme not in ("http", "https")
+            or not origin_host
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path not in ("", "/")
+            or parsed.query
+            or parsed.fragment
+        ):
+            return _err(403, "FORBIDDEN", "Origin 必须是合法的 HTTP(S) 同源地址")
+        request_scheme = request.url.scheme.lower()
+        host_port = host[1] if host[1] is not None else (443 if request_scheme == "https" else 80)
+        origin_port = origin_port if origin_port is not None else (
+            443 if parsed.scheme == "https" else 80
+        )
+        if (
+            parsed.scheme != request_scheme
+            or origin_host.lower().rstrip(".") != host[0]
+            or origin_port != host_port
+        ):
+            return _err(403, "FORBIDDEN", "Origin 与 Host 不同源，已拒绝写请求")
+    return await call_next(request)
 
 
 @app.get("/")
@@ -140,6 +214,7 @@ async def render(
                 timeout=JOB_TIMEOUT,
             )
         except asyncio.TimeoutError:
+            JOBS.request_cancel(job.id)
             JOBS.update(
                 job.id,
                 status="error",
