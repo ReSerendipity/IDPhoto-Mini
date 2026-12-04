@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """下载 IDPhoto-Mini 所需模型权重到 weights/ 目录。
 
-默认只下载官方 MODNet ONNX（Apache-2.0）。不下载 hivision_modnet
-（上游未单独明示权重许可）。本脚本仅在用户主动执行时运行。
+默认从魔搭公开仓 ReSerendipity/IDPhoto-Mini-Models 下载官方 MODNet ONNX
+（Apache-2.0），失败时回退 GitHub release 与 swanhub 镜像。不下载
+hivision_modnet（上游未单独明示权重许可）。本脚本仅在用户主动执行时运行。
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ DEFAULT_DEST = REPO_ROOT / "weights"
 
 MODELS: dict[str, ModelSpec] = {
     "modnet_photographic_portrait_matting": {
-        "url": "https://github.com/Zeyi-Lin/HivisionIDPhotos/releases/download/pretrained-model/modnet_photographic_portrait_matting.onnx",
+        "url": "https://modelscope.cn/models/ReSerendipity/IDPhoto-Mini-Models/resolve/master/modnet_photographic_portrait_matting.onnx",
         "filename": "modnet_photographic_portrait_matting.onnx",
         "size_mb": 24.7,
         "bytes": 25888640,
@@ -38,8 +39,15 @@ MODELS: dict[str, ModelSpec] = {
     }
 }
 
+# 魔搭不可用时的回退顺序：GitHub 官方 release → swanhub 镜像（需按文件名自取）。
+FALLBACK_URLS: dict[str, list[str]] = {
+    "modnet_photographic_portrait_matting.onnx": [
+        "https://github.com/Zeyi-Lin/HivisionIDPhotos/releases/download/pretrained-model/modnet_photographic_portrait_matting.onnx",
+    ]
+}
+
 MIRROR_HINT = (
-    "若 GitHub 下载不畅，可改用官方 README 给出的镜像：\n"
+    "魔搭与 GitHub 都不畅时，可用官方镜像：\n"
     "  https://swanhub.co/ZeYiLin/HivisionIDPhotos_models/tree/main\n"
     "下载后重命名为 modnet_photographic_portrait_matting.onnx 放入 weights/。"
 )
@@ -99,13 +107,23 @@ def main() -> int:
             print(f"[跳过] {target} 已存在（--force 覆盖）")
             continue
         print(f"[下载] {item['url']}\n       许可：{item['license']}，约 {item['size_mb']}MB")
-        try:
-            download(item["url"], target, item)
-            size_mb = target.stat().st_size / 1024 / 1024
-            print(f"[完成] {target} ({size_mb:.1f}MB)")
-        except Exception as exc:  # noqa: BLE001
+        urls = [item["url"], *FALLBACK_URLS.get(item["filename"], [])]
+        last_exc: Exception | None = None
+        for url in urls:
+            try:
+                if url != item["url"]:
+                    print(f"[回退] {url}")
+                download(url, target, item)
+                size_mb = target.stat().st_size / 1024 / 1024
+                print(f"[完成] {target} ({size_mb:.1f}MB)")
+                last_exc = None
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                print(f"[失败] {url}：{exc}", file=sys.stderr)
+        if last_exc is not None:
             failed = True
-            print(f"[失败] {exc}\n{MIRROR_HINT}", file=sys.stderr)
+            print(MIRROR_HINT, file=sys.stderr)
 
     print("\n提示：权重不入库、不随安装包分发；许可与来源见 docs/MODELS.md。")
     return 1 if failed else 0

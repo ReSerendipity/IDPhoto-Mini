@@ -32,11 +32,11 @@ Python ≥ 3.10（开发验证使用 3.12）。依赖均为小型包，不含模
 ## 模型下载（用户主动执行）
 
 ```powershell
-python scripts/download_models.py            # 下载官方 MODNet ONNX（约 24.7MB）到 weights/
+python scripts/download_models.py            # 从魔搭下载官方 MODNet ONNX（约 24.7MB）到 weights/
 python scripts/download_models.py --force    # 覆盖已有
 ```
 
-- GitHub 下载不畅时使用官方镜像：<https://swanhub.co/ZeYiLin/HivisionIDPhotos_models/tree/main>
+- 默认源：魔搭 <https://modelscope.cn/models/ReSerendipity/IDPhoto-Mini-Models>；失败自动回退 GitHub release，仍失败时可用官方镜像 <https://swanhub.co/ZeYiLin/HivisionIDPhotos_models/tree/main>。
 - MTCNN 权重随 `mtcnn-runtime` wheel 内置，无需单独下载。
 - 权重不入库、不随安装包分发；下载脚本先写 `.part`，硬校验字节数与 SHA256 后才替换正式权重；校验失败（包括 `--force`）保留旧权重并明确报错。清单与许可见 [docs/MODELS.md](docs/MODELS.md)。
 - **不使用** `hivision_modnet` 权重（上游未单独明示许可）。

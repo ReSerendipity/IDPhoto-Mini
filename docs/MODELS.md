@@ -9,9 +9,12 @@
 - 代码与权重许可：**Apache-2.0**（MODNet 仓库声明「code, models, and demos（不含 doc/gif）均 Apache-2.0」）
 - 上游：<https://github.com/ZHKKKe/MODNet>（访问日期 2026-11-24）
 - 使用文件：`weights/modnet_photographic_portrait_matting.onnx`（官方权重转 ONNX，24.7MB）
-- 下载地址（官方发布页托管）：
+- 下载地址（魔搭镜像，默认源）：
+  <https://modelscope.cn/models/ReSerendipity/IDPhoto-Mini-Models>
+  `https://modelscope.cn/models/ReSerendipity/IDPhoto-Mini-Models/resolve/master/modnet_photographic_portrait_matting.onnx`
+- 回退源：GitHub 官方发布页
   `https://github.com/Zeyi-Lin/HivisionIDPhotos/releases/download/pretrained-model/modnet_photographic_portrait_matting.onnx`
-- 备用镜像（官方 README 明示）：<https://swanhub.co/ZeYiLin/HivisionIDPhotos_models/tree/main>
+- 人工兜底镜像（官方 README 明示）：<https://swanhub.co/ZeYiLin/HivisionIDPhotos_models/tree/main>
 - 硬件：纯 CPU 即可。官方性能参考（Mac M1 Max、非 GPU、CPU）：MODNet+MTCNN 组合内存约 410MB，512×715 图约 0.21s，764×1146 图约 0.25s。→ 6GB 消费级档有官方依据。
 - **本机验证（2026-11-24）**：字节数 25,888,640；SHA256 `07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9`；
   ONNX I/O 为 `input` float32 `[batch,3,H,W]` → `output` float32 `[batch,1,H,W]`；onnxruntime 1.32.0（CPUExecutionProvider）加载与真实推理通过。
@@ -37,16 +40,17 @@
 ## 下载方式
 
 ```powershell
-python scripts/download_models.py            # 下载 MODNet ONNX 到 weights/
+python scripts/download_models.py            # 默认从魔搭下载 MODNet ONNX 到 weights/
 python scripts/download_models.py --force    # 覆盖已有（仍执行完整校验）
 ```
 
 脚本与 `config/models.json` 记录同一字节数 `25,888,640` 与 SHA256
 `07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9`。
+默认源为魔搭 `ReSerendipity/IDPhoto-Mini-Models`，失败后按顺序回退 GitHub release；
 下载先写入 `*.part`，在 `replace` 到正式权重前硬校验字节数和 SHA256；任一不一致都会删除临时文件、
 明确报错并保留旧权重。`--force` 只允许重新下载，不能绕过校验。已有权重且未加 `--force` 时直接跳过。
 
-GitHub Release 直连若因 TLS 吊销检查失败或大文件传输中断，可对**同一官方 URL**使用
+走 GitHub 回退时若因 TLS 吊销检查失败或大文件传输中断，可对**同一 URL**使用
 `curl -L --ssl-no-revoke ...` 并以 `Range` 分片下载后按顺序拼接，再校验字节数与 SHA256
 （本机 2026-11-24 即以此方式取得，哈希见上）。SwanHub 镜像在部分网络下不可达。
 
