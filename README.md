@@ -21,7 +21,7 @@
 ## 安装
 
 ```powershell
-cd C:/Users/Doro/APP/repository/IDPhoto-Mini
+cd <仓库根>
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -90,13 +90,13 @@ pytest
 ## 桌面版（Tauri v2 + NSIS 当前用户安装器）
 
 ```powershell
-# 构建根默认 D:\R5Build\IDPhoto-Mini（cargo-target/runtime/staging/dist 全在 D 盘）
+# 构建根默认 <仓库根>\build；可用 -BuildRoot 改到其他位置
 .\scripts\build_desktop_bundle.ps1 `
     -SevenZipStandalone 'C:\path\to\standalone\7za.exe'
 ```
 
 - 产物：`dist\IDPhoto-Mini-Setup-v<version>.exe`、`IDPhoto-Mini-Data.7z.001..NNN`、
-  `SHA256SUMS`、`upload-list.json`。
+  `SHA256SUMS`、`SHA256SUMS.sig`、`upload-list.json`。
 - 安装到 `%LOCALAPPDATA%\Programs\IDPhoto-Mini`（无需管理员），快捷方式写桌面与开始菜单，
   卸载信息写 HKCU。
 - 安装态权重目录 `%LOCALAPPDATA%\IDPhoto-Mini\weights`，数据/日志同级的 `data`、`logs`；
@@ -109,7 +109,7 @@ pytest
 
 ```powershell
 # 用一个不含权重的目录启动 NOT_READY 开发模式（不触碰真实权重）
-$env:IDPHOTO_WEIGHTS_DIR = "D:\tmp\idphoto-notready"
+$env:IDPHOTO_WEIGHTS_DIR = "$env:TEMP\idphoto-notready"
 python -m uvicorn idphoto.server:app --host 127.0.0.1 --port 8871
 # 另一个终端（需要 playwright + 系统 Edge）
 python scripts/browser_real.py --base-url http://127.0.0.1:8871 --prepare-only
@@ -144,7 +144,7 @@ MTCNN 检出 1 张人脸；MODNet 抠图 alpha 均值 0.7352；单张总耗时�
 ## 许可
 
 - 本项目外壳代码：Apache-2.0（[LICENSE](LICENSE)）。
-- 权重：MODNet Apache-2.0；MTCNN（mtcnn-runtime）Apache-2.0。详见 [docs/MODELS.md](docs/MODELS.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 权重：MODNet Apache-2.0；MTCNN（mtcnn-runtime）Apache-2.0。详见 [docs/MODELS.md](docs/MODELS.md) 与 [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
 - 中国证件照尺寸仅作常用预设，**不保证满足任何官方证件审核要求**。
 
 ## 隐私边界
@@ -194,9 +194,9 @@ idphoto serve --port 8765          # 独立服务；端口写入 %LOCALAPPDATA%\
 桌面端「检查更新」与官网下载使用**同一个完整安装包**，没有增量 zip 或第二套资产：
 
 1. 客户端检查最新 Release，只认 `IDPhoto-Mini-Setup-v<version>.exe`（不存在则明确提示不可用）。
-2. 用户点击授权后下载完整 exe，按 Release 的 `SHA256SUMS` 校验；失败即中止，不安装。
-3. 发出 `update-installing` 事件 → 应用有序退出 → 以 `/S /RELAUNCH` 启动 NSIS 静默安装。
-4. 安装器装完按 `/RELAUNCH` 自动拉起应用（自更新第 7 步），无需人工点图标。
+2. 用户点击授权后下载完整 exe；更新器先用内置 `family-release-2026` 公钥验证 `SHA256SUMS.sig`，再按 `SHA256SUMS` 校验安装包；验签或哈希失败即中止，不安装。
+3. 发出 `update-installing` 事件 → 应用有序退出 → 更新助手备份 `app/`，以 `/S /RELAUNCH` 启动 NSIS 静默安装。
+4. 安装器装完按 `/RELAUNCH` 自动拉起应用；更新助手读取 `FAMILY_UPDATE_RESULT` 并做 `/api/status` 健康检查，失败则恢复备份 `app/` 并重启旧版。
 5. 老用户重复运行安装包是就地覆盖（用户数据在 `%LOCALAPPDATA%\IDPhoto-Mini`，不被删除）；新用户是**全新安装**。
 
 更新源默认是 `ReSerendipity/IDPhoto-Mini`，可用环境变量 `IDPHOTO_UPDATE_REPO` 覆盖；
@@ -230,3 +230,7 @@ docs/RELEASE_PROFILE.md 发版档案（端口/入口/健康/安装契约）
 docs/ADR-CLI-AND-UPDATE.md CLI 与更新路线 ADR
 tests/             自动化测试
 ```
+
+## 架构
+
+组件依赖、数据流、外部运行时与变更影响面见 [ARCHITECTURE.md](ARCHITECTURE.md)。
