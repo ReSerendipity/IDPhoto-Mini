@@ -1,6 +1,6 @@
 # IDPhoto-Mini 运行与测试依赖（小型依赖，不含任何模型权重）
 fastapi>=0.110,<0.120
-uvicorn>=0.29,<0.40
+uvicorn>=0.54.0,<0.55
 python-multipart>=0.0.9
 numpy>=1.26,<2.0
 Pillow>=10.0,<12
