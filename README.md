@@ -1,5 +1,8 @@
 # IDPhoto-Mini
 
+[![CI](https://img.shields.io/github/actions/workflow/status/ReSerendipity/IDPhoto-Mini/ci.yml?branch=main)](https://github.com/ReSerendipity/IDPhoto-Mini/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/ReSerendipity/IDPhoto-Mini)](LICENSE)
+
 本地证件照制作工具（源码首版）：输入一张人像，输出常见尺寸与背景色的证件照。
 **默认只做本地图像处理**——不做云端人脸识别、身份验证或真实证件审核；只有显式使用 CLI `--allow-remote` 才可向非本机服务发送图片。
 
@@ -7,6 +10,8 @@
 > 源码、自动化测试与开发模式冒烟已完成；已下载官方权重并跑通真实 MTCNN+MODNet 推理，
 > 导出 295×413px / 300DPI 的一寸证件照（PNG + JPEG）。
 > 首版模型组合：官方 MODNet（Apache-2.0）+ MTCNN（mtcnn-runtime，Apache-2.0），纯 CPU 可跑。
+
+> 治理规范：[ReSerendipity/.github/governance](https://github.com/ReSerendipity/.github/tree/main/governance)
 
 ## 功能（首版）
 
@@ -17,6 +22,12 @@
 5. 结果区展示内联缩略预览（首张成功产物必显示），保留下载链接与尺寸/DPI/格式/体积元信息。
 6. 人脸检测失败时明确提示手动裁剪，绝不静默输出错误照片：无脸、多脸、贴边裁切、大角度侧脸/遮挡、眼线倾斜超过 15° 或建议裁剪框越界都会拒绝自动构图。
 7. 无权重时服务照常启动，但 UI 明确显示 `NOT_READY`，渲染接口返回 503。批量手动裁剪要求各图与首图同尺寸，否则逐文件明确报错。
+
+**工作台实拍（2026-12-14，真实运行界面）**
+
+![主界面：导入人像后显示人脸检测框（绿）与建议裁剪框（蓝虚线），顶部状态 READY](docs/assets/readme-idphoto-mini-01-home-20261214.png)
+
+*图注：自动模式下导入人像后的工作台主界面——绿框为 MTCNN 检出的人脸，蓝色虚线框为建议裁剪框，顶部徽标 `READY · 模型已就绪`；示例输入为公有领域样本图。*
 
 ## 安装
 
@@ -234,3 +245,11 @@ tests/             自动化测试
 ## 架构
 
 组件依赖、数据流、外部运行时与变更影响面见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+
+## English
+
+IDPhoto-Mini is a local ID-photo studio. You drop in a portrait, optionally detect the face and adjust the crop, pick a size / background / DPI preset, and export standard PNG or JPEG photos. The server binds 127.0.0.1 and processes images locally; pictures are only sent to a non-local service when you explicitly pass `--allow-remote` on the CLI. Start it with `python -m idphoto` (default http://127.0.0.1:8765). Weights are not bundled: run `scripts/download_models.py` to fetch the official MODNet ONNX (~24.7 MB, Apache-2.0), while the MTCNN weights ship inside the `mtcnn-runtime` wheel. With no weights present the UI shows NOT_READY and refuses to produce blank or fabricated photos.
+
+![Completed job: result entry with inline thumbnail, 295×413px · 300DPI · PNG metadata and a download link](docs/assets/readme-idphoto-mini-02-result-20261214.png)
+
+*Caption: a completed render job in the workbench — the result entry shows an inline thumbnail, `295×413px · 300DPI · PNG` metadata and a download link. Screenshot taken on 2026-12-14 from the real running local server.*
