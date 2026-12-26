@@ -254,9 +254,11 @@ class JobRegistry:
             job = self._jobs.get(job_id)
             if job is None or job.status != "pending":
                 return 0
+            # 同一时钟滴答内连续 create 会撞 created_at；sorted 稳定排序保留 _jobs
+            # 的插入顺序，不能再按随机 uuid 兜底（否则排队位次会随 id 抖动）。
             pending = sorted(
                 (item for item in self._jobs.values() if item.status == "pending"),
-                key=lambda item: (item.created_at, item.id),
+                key=lambda item: item.created_at,
             )
             for index, item in enumerate(pending, start=1):
                 if item.id == job_id:
