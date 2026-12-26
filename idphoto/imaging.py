@@ -9,7 +9,7 @@ import io
 import math
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, ImageOps
 
 from .errors import InvalidInputError
 from .sizes import hex_to_rgb, normalize_hex
@@ -44,6 +44,9 @@ def decode_image(data: bytes, filename: str = "") -> Image.Image:
         im.load()
     except Exception as exc:  # noqa: BLE001 - 统一为用户可读错误
         raise InvalidInputError(f"{label}：图像无法解码（{exc}）") from exc
+
+    # IDP-05：手机竖拍常把方向写进 EXIF，先按 EXIF 摆正再判断尺寸，避免横竖颠倒。
+    im = ImageOps.exif_transpose(im)
 
     if im.width < MIN_SIDE or im.height < MIN_SIDE:
         raise InvalidInputError(f"{label}：图像短边小于 {MIN_SIDE}px，无法制作证件照")
@@ -207,6 +210,37 @@ def crop_with_padding(
         "source_box": (x0, y0, x1, y1),
     }
     return canvas, meta
+
+
+def apply_crop_transform(
+    img: Image.Image,
+    rotate: int = 0,
+    zoom: float = 1.0,
+) -> Image.Image:
+    """IDP-05：对裁剪结果做 90° 旋转与中心缩放；非法参数抛 InvalidInputError。"""
+
+    try:
+        angle = int(rotate or 0)
+        factor = float(zoom or 1.0)
+    except (TypeError, ValueError) as exc:
+        raise InvalidInputError("旋转角度与缩放倍数必须是数字") from exc
+    if angle % 90 != 0 or not 0 <= angle < 360:
+        raise InvalidInputError("旋转角度仅支持 0/90/180/270")
+    if not (1.0 <= factor <= 4.0):
+        raise InvalidInputError("缩放倍数需在 1.0-4.0 之间")
+
+    out = img
+    if angle:
+        # PIL 正角度为逆时针；用户界面按顺时针按钮递增，这里取负。
+        out = out.rotate(-angle, expand=True, resample=Image.Resampling.BICUBIC)
+    if factor > 1.0:
+        cw = max(1, int(round(out.width / factor)))
+        ch = max(1, int(round(out.height / factor)))
+        left = (out.width - cw) // 2
+        top = (out.height - ch) // 2
+        out = out.crop((left, top, left + cw, top + ch))
+        out = out.resize((img.width, img.height), Image.Resampling.LANCZOS)
+    return out
 
 
 def fit_to_aspect(

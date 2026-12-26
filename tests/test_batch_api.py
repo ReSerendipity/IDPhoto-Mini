@@ -94,6 +94,16 @@ def test_batch_two_files_zip_and_individual(fake_model):
             assert resp.status_code == 200
             assert resp.headers["content-type"] == "image/png"
             assert resp.headers["x-idphoto-format"] == "png"
+            assert resp.headers["accept-ranges"] == "bytes"
+            etag = resp.headers["etag"]
+            assert client.get(
+                f"/api/jobs/{job['job_id']}/download?index={index}", headers={"If-None-Match": etag}
+            ).status_code == 304
+            partial = client.get(
+                f"/api/jobs/{job['job_id']}/download?index={index}", headers={"Range": "bytes=0-3"}
+            )
+            assert partial.status_code == 206
+            assert len(partial.content) == 4
             assert resp.content.startswith(PNG_MAGIC)
             with Image.open(io.BytesIO(resp.content)) as im:
                 assert im.size == (295, 413) and im.format == "PNG"
@@ -106,6 +116,19 @@ def test_batch_two_files_zip_and_individual(fake_model):
         assert inline.headers["x-idphoto-count"] == "2"
         with zipfile.ZipFile(io.BytesIO(inline.content)) as zf:
             assert len(zf.namelist()) == 2
+
+
+def test_batch_zip_filename_is_configurable(fake_model, monkeypatch):
+    monkeypatch.setenv("IDPHOTO_BATCH_ZIP_NAME", "batch_{count}_{job_id}.zip")
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        job = start_batch(client, [
+            ("a.png", png_bytes(), "image/png"),
+            ("b.png", png_bytes(), "image/png"),
+        ])
+        resp = client.get(f"/api/jobs/{job['job_id']}/download")
+        assert resp.status_code == 200
+        disposition = resp.headers["content-disposition"]
+        assert f'filename="batch_2_{job["job_id"]}.zip"' in disposition
 
 
 def test_batch_zip_dedupes_same_filename(fake_model):
@@ -238,3 +261,23 @@ def test_render_rejects_bad_params_before_batch(fake_model, overrides, needle):
         assert resp.status_code == 400
         assert resp.json()["error"]["code"] == "INVALID_INPUT"
         assert needle in resp.json()["error"]["message"]
+
+
+def test_rerun_uses_saved_source_and_original_params(fake_model):
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        first = start_batch(
+            client,
+            [("a.png", png_bytes(), "image/png")],
+            default_data(mode="manual", crop_rect="[100,100,400,500]"),
+        )
+        assert first["status"] == "done"
+        assert first["can_rerun"] is True
+        assert first["params"]["crop_rect"] == [100, 100, 400, 500]
+
+        resp = client.post(f"/api/jobs/{first['job_id']}/rerun")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["rerun_of"] == first["job_id"]
+        second = wait_job(client, resp.json()["job_id"])
+        assert second["status"] == "done"
+        assert second["ok_count"] == 1
+        assert second["params"]["crop_rect"] == [100, 100, 400, 500]

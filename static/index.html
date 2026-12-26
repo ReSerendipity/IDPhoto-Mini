@@ -56,6 +56,16 @@
   #results .fname { flex:1 1 auto; min-width:0; word-break:break-all; }
   .meta { color:var(--muted); font-size:11px; }
   a.dl { color:var(--accent); font-weight:600; text-decoration:none; white-space:nowrap; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; font-size:12px; color:var(--muted); }
+  .toolbar button { padding:6px 10px; font-size:12px; }
+  .toolbar input[type=range] { flex:1 1 120px; accent-color:var(--accent); }
+  #historyList { margin-top:8px; max-height:320px; overflow:auto; }
+  .history-item { border:1px solid var(--line); border-radius:8px; padding:8px; margin-bottom:6px; font-size:12px; }
+  .history-item .hrow { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  .history-item button { padding:4px 8px; font-size:11px; }
+  .compare-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }
+  .compare-grid figure { margin:0; text-align:center; font-size:11px; color:var(--muted); }
+  .compare-grid img { width:100%; border:1px solid var(--line); border-radius:6px; }
 </style>
 </head>
 <body>
@@ -73,6 +83,14 @@
     <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/bmp" multiple style="display:none" />
     <div id="canvasWrap"><canvas id="cv" width="640" height="640"></canvas></div>
     <div class="hint" id="canvasHint" style="display:none">手动裁剪：在图上拖出矩形；自动模式下显示人脸框与建议裁剪框。</div>
+    <div class="toolbar" id="cropToolbar" style="display:none">
+      <button class="ghost" id="rotateBtn" type="button">顺时针旋转 90°</button>
+      <label style="margin:0" for="zoomRange">缩放 <span id="zoomLabel">1.0×</span></label>
+      <input type="range" id="zoomRange" min="1" max="2" step="0.1" value="1" />
+      <label style="margin:0;display:inline-flex;align-items:center;gap:4px">
+        <input type="checkbox" id="aspectLock" checked /> 锁定比例
+      </label>
+    </div>
   </section>
 
   <section class="card">
@@ -107,6 +125,18 @@
     <div id="jobStage"></div>
     <div id="msg"></div>
     <div id="results"></div>
+    <label for="printTemplate">打印排版模板（6 寸 / 5 寸 / A4）</label>
+    <select id="printTemplate"></select>
+    <button class="ghost" id="printBtn" style="width:100%;margin-top:8px">生成打印排版</button>
+    <a id="printDl" class="dl" style="display:none;margin-top:8px" href="#">下载排版 PNG</a>
+    <div id="iccNote" class="meta"></div>
+  </section>
+
+  <section class="card" id="historyCard">
+    <h2>历史记录与对比</h2>
+    <button class="ghost" id="refreshHistory" style="width:100%">刷新历史任务</button>
+    <div id="historyList"></div>
+    <div class="compare-grid" id="compareBox"></div>
   </section>
 </main>
 
@@ -114,7 +144,8 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const state = { files: [], img: null, scale: 1, face: null, cropRect: null,
-                manualRect: null, dragging: null, jobId: null, pollTimer: null };
+                manualRect: null, dragging: null, jobId: null, pollTimer: null,
+                rotate: 0, zoom: 1, sizes: {}, compare: [] };
 
 /* ---------------- 状态与预设 ---------------- */
 async function refreshStatus() {
@@ -143,6 +174,7 @@ async function loadPresets() {
   const sizeSelect = $("sizePreset");
   sizeSelect.replaceChildren();
   p.sizes_px.forEach((s, i) => {
+    state.sizes[s.name] = [s.width, s.height];
     const option = document.createElement("option");
     option.value = `preset:${s.name}`;
     option.textContent = `${s.name} · ${s.width}×${s.height}px`;
@@ -164,6 +196,22 @@ async function loadPresets() {
   };
   p.backgrounds.forEach((b, i) => appendBgRadio(b.hex, b.name, i === 0));
   appendBgRadio("custom", "自定义", false);
+}
+async function loadPrintTemplates() {
+  try {
+    const p = await (await fetch("/api/print/templates")).json();
+    const sel = $("printTemplate");
+    sel.replaceChildren();
+    (p.templates || []).forEach((t) => {
+      const option = document.createElement("option");
+      option.value = t.id;
+      option.textContent = `${t.label} · ${t.width_px}×${t.height_px}px`;
+      sel.append(option);
+    });
+    $("iccNote").textContent = p.icc?.configured
+      ? "ICC：已配置输出色彩配置"
+      : "ICC：未配置，按 sRGB 输出（设置 IDPHOTO_ICC_PROFILE 可启用）";
+  } catch (e) { $("iccNote").textContent = "打印模板加载失败：" + e; }
 }
 
 /* ---------------- 画布 ---------------- */
@@ -218,8 +266,14 @@ $("cv").addEventListener("mousedown", (e) => {
 $("cv").addEventListener("mousemove", (e) => {
   if (!state.dragging) return;
   const p = canvasPos(e), d = state.dragging;
-  d.x = Math.min(d.x0, p.x); d.y = Math.min(d.y0, p.y);
-  d.w = Math.abs(p.x - d.x0); d.h = Math.abs(p.y - d.y0);
+  let w = Math.abs(p.x - d.x0), h = Math.abs(p.y - d.y0);
+  if ($("aspectLock").checked && w > 2 && h > 2) {
+    const aspect = currentAspect();
+    if (w / h > aspect) h = w / aspect; else w = h * aspect;
+  }
+  d.x = p.x >= d.x0 ? d.x0 : d.x0 - w;
+  d.y = p.y >= d.y0 ? d.y0 : d.y0 - h;
+  d.w = w; d.h = h;
   draw();
 });
 window.addEventListener("mouseup", () => {
@@ -232,6 +286,14 @@ window.addEventListener("mouseup", () => {
   }
   draw();
 });
+$("rotateBtn").addEventListener("click", () => {
+  state.rotate = (state.rotate + 90) % 360;
+  showMsg(`导出时顺时针旋转 ${state.rotate}°。`, "info");
+});
+$("zoomRange").addEventListener("input", (e) => {
+  state.zoom = parseFloat(e.target.value) || 1;
+  $("zoomLabel").textContent = state.zoom.toFixed(1) + "×";
+});
 
 /* ---------------- 文件与预览 ---------------- */
 function handleFiles(fileList) {
@@ -243,6 +305,10 @@ function handleFiles(fileList) {
   img.onload = () => {
     state.img = img; state.scale = fitCanvas(img);
     state.face = null; state.cropRect = null; state.manualRect = null;
+    state.rotate = 0; state.zoom = 1;
+    $("rotateBtn").textContent = "顺时针旋转 90°";
+    $("zoomRange").value = "1"; $("zoomLabel").textContent = "1.0×";
+    $("cropToolbar").style.display = "flex";
     $("canvasHint").style.display = "block";
     draw();
   };
@@ -265,6 +331,13 @@ function currentSizeSpec() {
   const w = parseInt($("customW").value, 10), h = parseInt($("customH").value, 10);
   if (w >= 16 && h >= 16) return `px:${w}x${h}`;
   return $("sizePreset").value;
+}
+function currentAspect() {
+  const w = parseInt($("customW").value, 10), h = parseInt($("customH").value, 10);
+  if (w >= 16 && h >= 16) return w / h;
+  const name = ($("sizePreset").value || "").replace(/^preset:/, "");
+  const dims = state.sizes[name];
+  return dims ? dims[0] / dims[1] : 1;
 }
 function currentBg() {
   const v = document.querySelector('input[name="bg"]:checked').value;
@@ -304,6 +377,8 @@ $("renderBtn").addEventListener("click", async () => {
   fd.append("mode", $("mode").value);
   fd.append("crop_rect", JSON.stringify(state.manualRect || state.cropRect || ""));
   fd.append("feather", $("feather").value || "0");
+  fd.append("rotate", String(state.rotate || 0));
+  fd.append("zoom", String(state.zoom || 1));
   $("results").style.display = "none";
   $("jobStage").textContent = "正在创建任务…";
   $("cancelBtn").style.display = "none";
@@ -315,6 +390,7 @@ $("renderBtn").addEventListener("click", async () => {
       return showMsg(j.error?.message || "创建任务失败", "err");
     }
     state.jobId = j.job_id;
+    $("cancelBtn").textContent = state.files.length > 1 ? `取消本批（${state.files.length} 个）` : "取消任务";
     $("cancelBtn").style.display = "block";
     pollJob();
   } catch (e) { showMsg("创建任务异常：" + e, "err"); }
@@ -326,7 +402,8 @@ function pollJob() {
       const r = await fetch(`/api/jobs/${state.jobId}`);
       const j = await r.json();
       if (!r.ok) return showMsg(j.error?.message || "查询任务失败", "err");
-      $("jobStage").textContent = `状态：${j.status}${j.stage ? " · " + j.stage : ""}`;
+      const queue = j.queue_position ? ` · 排队第 ${j.queue_position} 位` : "";
+      $("jobStage").textContent = `状态：${j.status}${j.stage ? " · " + j.stage : ""}${queue}`;
       if (j.status === "running" || j.status === "pending") return pollJob();
       $("cancelBtn").style.display = "none";
       if (j.status === "error") { $("jobStage").textContent = ""; return showMsg(j.error?.message || "任务失败", "err"); }
@@ -356,8 +433,33 @@ function showResults(j) {
   $("jobStage").textContent = `完成：成功 ${oks.length}，失败 ${bads.length}`;
   showMsg(bads.length ? `完成，其中 ${bads.length} 个文件失败（见列表）。` : "制作完成，可下载结果。", bads.length ? "err" : "info");
 }
-async function downloadZip(ev) {
-  // 直接跳转 ZIP 地址会被浏览器下载保护拦成 204；改用 inline 流 + blob 下载。
+$("printBtn").addEventListener("click", async () => {
+  if (!state.jobId) return showMsg("请先完成一次制作。", "err");
+  const template = $("printTemplate").value || "photo-6";
+  $("printDl").style.display = "none";
+  try {
+    const r = await fetch("/api/print/sheet", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ job_id: state.jobId, template }),
+    });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      return showMsg(j.error?.message || "打印排版失败", "err");
+    }
+    const blob = await r.blob();
+    if (!blob.size) return showMsg("打印排版返回空文件。", "err");
+    const url = URL.createObjectURL(blob);
+    const link = $("printDl");
+    if (link.dataset.url) URL.revokeObjectURL(link.dataset.url);
+    link.href = url; link.dataset.url = url;
+    link.textContent = `下载排版 PNG（${template}）`;
+    link.style.display = "block";
+    showMsg("打印排版已生成。", "info");
+  } catch (e) { showMsg("打印排版异常：" + e, "err"); }
+});
+
+async function downloadZip(ev) {  // 直接跳转 ZIP 地址会被浏览器下载保护拦成 204；改用 inline 流 + blob 下载。
   ev.preventDefault();
   const link = ev.currentTarget;
   const count = link.dataset.count || "";
@@ -399,8 +501,70 @@ $("sizePreset").addEventListener("change", () => {
   $("customW").value = "";
   $("customH").value = "";
 });
+async function loadHistory() {
+  const box = $("historyList");
+  box.textContent = "加载中…";
+  try {
+    const p = await (await fetch("/api/tasks?limit=20")).json();
+    const items = p.items || [];
+    if (!items.length) { box.textContent = "暂无历史任务。"; return; }
+    box.innerHTML = items.map((it) => {
+      const id = it.task_id || it.job_id || "";
+      const when = it.created_at || it.finished_at || "";
+      return `<div class="history-item" data-id="${esc(id)}">
+        <div class="hrow"><b>${esc(id)}</b><span class="meta">${esc(it.status || "")}</span></div>
+        <div class="meta">${esc(it.message || it.stage || "")} ${esc(when)}</div>
+        <div class="hrow" style="margin-top:6px">
+          <label style="margin:0;display:inline-flex;gap:4px;align-items:center">
+            <input type="checkbox" class="cmp" /> 对比
+          </label>
+          <button class="ghost rerun" ${it.status === "done" || it.status === "error" || it.status === "canceled" ? "" : "disabled"}>同参数重做</button>
+        </div>
+      </div>`;
+    }).join("");
+    box.querySelectorAll(".rerun").forEach((btn) => btn.addEventListener("click", async () => {
+      const id = btn.closest(".history-item").dataset.id;
+      btn.disabled = true;
+      try {
+        const r = await fetch(`/api/jobs/${encodeURIComponent(id)}/rerun`, { method: "POST" });
+        const j = await r.json();
+        if (!r.ok) return showMsg(j.error?.message || "重做失败", "err");
+        state.jobId = j.job_id; $("cancelBtn").style.display = "block";
+        showMsg("已按原参数创建重做任务。", "info"); pollJob();
+      } catch (e) { showMsg("重做异常：" + e, "err"); }
+      finally { btn.disabled = false; }
+    }));
+    box.querySelectorAll(".cmp").forEach((cb) => cb.addEventListener("change", () => {
+      const id = cb.closest(".history-item").dataset.id;
+      state.compare = cb.checked
+        ? [...state.compare.filter((x) => x !== id), id].slice(-2)
+        : state.compare.filter((x) => x !== id);
+      renderCompare();
+    }));
+  } catch (e) { box.textContent = "历史加载失败：" + e; }
+}
+async function renderCompare() {
+  const box = $("compareBox");
+  if (state.compare.length !== 2) { box.innerHTML = ""; return; }
+  box.innerHTML = "<div class='meta'>正在加载对比…</div>";
+  try {
+    const jobs = await Promise.all(state.compare.map(async (id) => {
+      const r = await fetch(`/api/jobs/${encodeURIComponent(id)}`);
+      return r.ok ? await r.json() : null;
+    }));
+    box.innerHTML = jobs.map((j) => {
+      const ok = j && (j.results || []).find((x) => x.ok);
+      return `<figure>${ok ? `<img src="${esc(ok.thumb_url)}" alt="对比缩略图" />` : "<div class='meta'>无成功结果</div>"}
+        <figcaption>${esc(j?.job_id || "已清理")}</figcaption></figure>`;
+    }).join("");
+  } catch (e) { box.innerHTML = "<div class='meta'>对比加载失败：" + esc(e) + "</div>"; }
+}
+$("refreshHistory").addEventListener("click", loadHistory);
+
 refreshStatus();
 loadPresets().catch(() => {});
+loadPrintTemplates();
+loadHistory();
 
 /* 桌面壳内才提供检查更新：单一完整包路线，下载 + SHA256 校验后 /S 安装并自动重启。 */
 (function () {
@@ -430,6 +594,33 @@ loadPresets().catch(() => {});
       showMsg((event.payload && event.payload.message) || "应用即将关闭，安装完自动重启。", "info");
     });
   }
+})();
+</script>
+<script>
+/* FAM-09：许可版本变化时重新展示并记录接受。 */
+(function () {
+  fetch('/api/license/status').then(function (r) { return r.ok ? r.json() : null; }).then(function (s) {
+    if (!s || !s.needs_acceptance) return;
+    var bar = document.createElement('div');
+    bar.id = 'license-banner';
+    bar.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;z-index:9999;background:#fff8e1;border:1px solid #f0c36d;border-radius:8px;padding:12px 16px;box-shadow:0 4px 16px rgba(0,0,0,.15);font-size:14px;display:flex;gap:12px;align-items:center;justify-content:space-between';
+    var text = document.createElement('span');
+    text.textContent = '模型许可/EULA 已更新（' + s.license_version + '），请查看并接受后继续使用。';
+    var actions = document.createElement('span');
+    var link = document.createElement('a');
+    link.href = '/license'; link.target = '_blank'; link.textContent = '查看许可';
+    link.style.marginRight = '12px';
+    var ok = document.createElement('button');
+    ok.textContent = '我接受';
+    ok.onclick = function () {
+      fetch('/api/license/accept', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'})
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); bar.remove(); })
+        .catch(function (e) { alert('记录接受失败：' + e.message); });
+    };
+    actions.appendChild(link); actions.appendChild(ok);
+    bar.appendChild(text); bar.appendChild(actions);
+    document.body.appendChild(bar);
+  }).catch(function () { /* 许可接口不可用时不影响主流程 */ });
 })();
 </script>
 </body>

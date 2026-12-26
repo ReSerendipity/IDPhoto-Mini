@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -107,7 +108,11 @@ def render(
         dest = out_dir / core.safe_name(item, index)
         skipped = resume and dest.is_file()
         if not skipped:
-            dest.write_bytes(item["data"])
+            # IDP-01：结果由服务端落盘，CLI 只按文件复制，不再依赖内存 bytes。
+            source = JOBS.result_file(job, item) if job is not None else None
+            if source is None:
+                raise InvalidInputError(f"结果文件缺失：{item.get('file')}")
+            shutil.copyfile(source, dest)
         results.append({
             "input": str(item.get("filename")),
             "output": str(dest.resolve()),

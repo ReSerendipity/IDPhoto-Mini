@@ -136,3 +136,26 @@ def test_export_rejects_bad_dpi(synthetic_portrait):
 def test_make_synthetic_portrait_shape():
     img = make_synthetic_portrait()
     assert img.size == (600, 800)
+
+
+@pytest.mark.parametrize(
+    ("orientation", "expected"),
+    [
+        (1, (100, 200)),
+        (2, (100, 200)),
+        (3, (100, 200)),
+        (4, (100, 200)),
+        (5, (200, 100)),
+        (6, (200, 100)),
+        (7, (200, 100)),
+        (8, (200, 100)),
+    ],
+)
+def test_decode_applies_exif_orientation(orientation, expected):
+    image = Image.new("RGB", (100, 200), (120, 130, 140))
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", exif=exif)
+    decoded = decode_image(buffer.getvalue(), f"exif-{orientation}.jpg")
+    assert decoded.size == expected

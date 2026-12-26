@@ -7,6 +7,9 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -143,6 +146,8 @@ def validate_render_params(
     mode: str,
     crop_rect: str,
     feather: float,
+    rotate: int = 0,
+    zoom: float = 1.0,
 ) -> dict[str, Any]:
     """渲染参数前置校验：返回可直接交给 pipeline.run_job 的 params。"""
     fmt = str(format).strip().lower()
@@ -158,6 +163,15 @@ def validate_render_params(
         raise InvalidInputError(f"渲染参数不合法：{exc}") from exc
     if not (0.0 <= feather_v <= MAX_FEATHER):
         raise InvalidInputError(f"边缘柔化半径需在 0-{MAX_FEATHER:g}px 之间")
+    try:
+        rotate_v = int(rotate or 0)
+        zoom_v = float(zoom or 1.0)
+    except (TypeError, ValueError) as exc:
+        raise InvalidInputError("旋转角度与缩放倍数必须是数字") from exc
+    if rotate_v % 90 != 0 or not 0 <= rotate_v < 360:
+        raise InvalidInputError("旋转角度仅支持 0/90/180/270")
+    if not (1.0 <= zoom_v <= 4.0):
+        raise InvalidInputError("缩放倍数需在 1.0-4.0 之间")
 
     rect: Any = None
     if mode == "manual":
@@ -178,6 +192,8 @@ def validate_render_params(
         "mode": mode,
         "crop_rect": rect,
         "feather": feather_v,
+        "rotate": rotate_v,
+        "zoom": zoom_v,
     }
 
 
@@ -194,10 +210,13 @@ def safe_name(result: dict[str, Any], index: int) -> str:
     return f"{stem}_{result.get('width')}x{result.get('height')}_{result.get('dpi')}dpi.{ext}"
 
 
-def zip_entries(ok_results: list[dict[str, Any]]) -> list[tuple[str, bytes]]:
-    """生成 ZIP 条目名；同名文件自动加序号，避免互相覆盖。"""
+def zip_entries(ok_results: list[dict[str, Any]]) -> list[tuple[str, Any]]:
+    """生成 ZIP 条目名；同名文件自动加序号，避免互相覆盖。
+
+    IDP-01 起结果只保留服务端文件引用，调用方按 `file` 从任务目录读取。
+    """
     used: set[str] = set()
-    entries: list[tuple[str, bytes]] = []
+    entries: list[tuple[str, Any]] = []
     for i, result in enumerate(ok_results):
         name = safe_name(result, i)
         if name.lower() in used:
@@ -207,8 +226,36 @@ def zip_entries(ok_results: list[dict[str, Any]]) -> list[tuple[str, bytes]]:
                 n += 1
             name = f"{stem}_{n}{suffix}"
         used.add(name.lower())
-        entries.append((name, result["data"]))
+        entries.append((name, result.get("file")))
     return entries
+
+
+DEFAULT_BATCH_ZIP_TEMPLATE = "idphoto_batch_{count}.zip"
+
+
+def batch_zip_filename(count: int, job_id: str = "", template: str | None = None) -> str:
+    """批量 ZIP 文件名（IDP-07）。
+
+    模板来自 ``IDPHOTO_BATCH_ZIP_NAME``，支持 ``{count}`` / ``{job_id}`` /
+    ``{date}``。模板非法、缺键或清洗后为空时回退默认名；只取 basename，
+    防止配置值带路径穿越；统一补 ``.zip`` 后缀。
+    """
+    raw = template if template is not None else os.environ.get(
+        "IDPHOTO_BATCH_ZIP_NAME", DEFAULT_BATCH_ZIP_TEMPLATE
+    )
+    try:
+        name = str(raw).format(count=count, job_id=job_id, date=time.strftime("%Y%m%d"))
+    except (KeyError, IndexError, ValueError):
+        name = DEFAULT_BATCH_ZIP_TEMPLATE.format(count=count)
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", str(name))
+    name = Path(name).name.strip(" .")
+    if not name:
+        name = DEFAULT_BATCH_ZIP_TEMPLATE.format(count=count)
+    elif not name.lower().endswith(".zip"):
+        name += ".zip"
+    if len(name) > 120:
+        name = DEFAULT_BATCH_ZIP_TEMPLATE.format(count=count)
+    return name
 
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}

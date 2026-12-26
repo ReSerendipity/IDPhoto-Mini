@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from .errors import FaceDetectionError, IdPhotoError, InvalidInputError, JobCanceled
 from .imaging import (
     assess_crop_rect,
     assess_face_quality,
+    apply_crop_transform,
     compute_crop_rect,
     composite_on_color,
     crop_with_padding,
@@ -136,6 +138,12 @@ def render_single(
     _stage(job_id, "裁剪")
     _check_cancel(job_id)
     crop_img, meta = crop_with_padding(img, rect)
+    # IDP-05：手动裁剪后的视角调整；自动模式默认不旋转/缩放。
+    crop_img = apply_crop_transform(
+        crop_img,
+        rotate=int(params.get("rotate", 0) or 0),
+        zoom=float(params.get("zoom", 1.0) or 1.0),
+    )
     if crop_img.size != (size.width_px, size.height_px):
         crop_img = fit_to_aspect(crop_img, (size.width_px, size.height_px))
 
@@ -164,8 +172,8 @@ def render_single(
     }
 
 
-def run_job(files: list[tuple[str, bytes]], params: dict, job_id: str) -> None:
-    """批量任务执行体（在线程池里跑）；结果写入任务注册表。"""
+def run_job(files: list[tuple[str, bytes | Path]], params: dict, job_id: str) -> None:
+    """批量任务执行体（在线程池里跑）；结果写盘，任务只留元数据。"""
 
     params = dict(params)
     if str(params.get("mode", "auto")) == "manual" and len(files) > 1:
@@ -177,10 +185,12 @@ def run_job(files: list[tuple[str, bytes]], params: dict, job_id: str) -> None:
     total = 0
     expected_source_size: tuple[int, int] | None = None
     try:
-        for name, data in files:
+        for index, (name, source) in enumerate(files):
             _check_cancel(job_id)
             render_params = dict(params)
             try:
+                # 一次只把一张图读进内存；100 文件批量不再常驻几百 MB。
+                data = source.read_bytes() if isinstance(source, Path) else source
                 r = render_single(
                     data,
                     name,
@@ -193,6 +203,7 @@ def run_job(files: list[tuple[str, bytes]], params: dict, job_id: str) -> None:
                 total += len(r["bytes"])
                 if total > MAX_TOTAL_RESULT_BYTES:
                     raise InvalidInputError("批量结果超过 120MB 上限，请减少文件数量或改用单张处理")
+                relative = JOBS.save_result(job_id, index, name, r["bytes"], r["format"])
                 results.append(
                     {
                         "filename": name,
@@ -205,7 +216,7 @@ def run_job(files: list[tuple[str, bytes]], params: dict, job_id: str) -> None:
                         "format": r["format"],
                         "padded": r["padded"],
                         "source": r["source"],
-                        "data": r["bytes"],
+                        "file": relative,
                     }
                 )
             except IdPhotoError as exc:
