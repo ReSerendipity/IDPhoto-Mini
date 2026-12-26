@@ -98,7 +98,8 @@ def check(config_path: Path, root: Path) -> CheckResult:
             len(samples),
             cuda_text,
         )
-    return CheckResult(project, STATUS_READY, "权重、命令与样本齐备" + ("" if cuda_ok else "（未检测到 CUDA，按配置执行）"), [], command, len(samples), cuda_text)
+    note = "" if cuda_ok else "（未检测到 CUDA，按配置执行）"
+    return CheckResult(project, STATUS_READY, "权重、命令与样本齐备" + note, [], command, len(samples), cuda_text)
 
 
 class PeakVram:
@@ -288,7 +289,6 @@ def self_test() -> int:
     assert _percentile(values, 50) == 20.0
     assert _percentile(values, 95) == 40.0
     a = np.zeros((8, 8), dtype="float64")
-    b = a.copy()
     c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
     mu = float(a.mean())
     var = float(a.var())
