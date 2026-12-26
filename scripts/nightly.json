@@ -1,0 +1,27 @@
+{
+  "project": "IDPhoto-Mini",
+  "weights": [
+    "weights/modnet_photographic_portrait_matting.onnx"
+  ],
+  "command": [
+    ".\\.venv\\Scripts\\python.exe",
+    "scripts/real_infer.py",
+    "--input",
+    "{input}",
+    "--outdir",
+    "{outdir}"
+  ],
+  "samples": [
+    {
+      "input": "data/results/8c708212c20449b8/00_portrait.png",
+      "output": "artifacts/nightly/idphoto/metrics.json"
+    }
+  ],
+  "repeats": 3,
+  "timeout_sec": 600,
+  "metrics": [
+    "psnr",
+    "ssim"
+  ],
+  "issue_repo": "ReSerendipity/IDPhoto-Mini"
+}

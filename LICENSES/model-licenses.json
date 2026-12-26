@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "matrix_version": "2026-12-05.1",
+  "product": {
+    "id": "idphoto-mini",
+    "name": "IDPhoto-Mini",
+    "license_version": "1.0.0",
+    "eula_version": "1.0.0",
+    "components": [
+      {
+        "name": "项目代码",
+        "license": "Apache-2.0",
+        "commercial": true,
+        "source": "仓库 LICENSE",
+        "status": "verified"
+      },
+      {
+        "name": "MODNet",
+        "license": "Apache-2.0",
+        "commercial": true,
+        "source": "官方 MODNet 仓库",
+        "status": "verified"
+      },
+      {
+        "name": "MTCNN runtime",
+        "license": "Apache-2.0",
+        "commercial": true,
+        "source": "mtcnn-runtime 依赖声明",
+        "status": "verified"
+      }
+    ]
+  }
+}

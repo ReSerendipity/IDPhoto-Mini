@@ -12,9 +12,11 @@ import os
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+
+from family_core.remote import RemoteUnavailable as CoreRemoteUnavailable
+from family_core.remote import normalize_base_url
 
 from .. import __version__, service as core
 from ..errors import InvalidInputError
@@ -35,36 +37,17 @@ class RemoteError(RuntimeError):
         self.reason = reason
 
 
-LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
-
-
 def _server_origin(value: str, allow_remote: bool) -> str:
     try:
-        parsed = urlsplit(value)
-        hostname = parsed.hostname
-        port = parsed.port
-    except ValueError as exc:
-        raise RemoteError(f"服务地址无效：{value}", "UNAVAILABLE") from exc
-    if (
-        parsed.scheme not in ("http", "https")
-        or not hostname
-        or parsed.username is not None
-        or parsed.password is not None
-        or (port is not None and not 1 <= port <= 65535)
-    ):
-        raise RemoteError(
-            "服务地址必须是带 http/https scheme 且不含 userinfo 的合法 URL",
-            "UNAVAILABLE",
-        )
-    hostname = hostname.lower().rstrip(".")
-    if not allow_remote and hostname not in LOOPBACK_HOSTS:
-        raise RemoteError(
-            f"拒绝向非本机服务发送图片：{hostname}；确认信任后显式加 --allow-remote",
-            "UNAVAILABLE",
-        )
-    host = f"[{hostname}]" if ":" in hostname else hostname
-    netloc = f"{host}:{port}" if port is not None else host
-    return urlunsplit((parsed.scheme, netloc, "", "", ""))
+        return normalize_base_url(value, allow_remote=allow_remote, allow_path_query=True)
+    except CoreRemoteUnavailable as exc:
+        message = str(exc)
+        if "非本机" in message:
+            raise RemoteError(
+                f"{message}；确认信任后显式加 --allow-remote",
+                "UNAVAILABLE",
+            ) from exc
+        raise RemoteError(f"服务地址无效：{message}", "UNAVAILABLE") from exc
 
 
 def discover_server(explicit: str | None = None, allow_remote: bool = False) -> str:
@@ -296,6 +279,13 @@ def jobs_cancel(base_url: str, job_id: str) -> dict[str, Any]:
     probe(base_url)
     with _client(base_url) as client:
         return _request(client, "POST", f"/api/jobs/{job_id}/cancel")
+
+
+def jobs_rerun(base_url: str, job_id: str) -> dict[str, Any]:
+    """IDP-03：让常驻服务按原参数重建任务，返回新 job_id。"""
+    probe(base_url)
+    with _client(base_url) as client:
+        return _request(client, "POST", f"/api/jobs/{job_id}/rerun")
 
 
 def jobs_download(base_url: str, job_id: str, output_dir: str, index: int | None) -> dict[str, Any]:

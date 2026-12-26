@@ -54,6 +54,25 @@ Var StartMenuFolder
 Var TOOLSDIR
 Var KEEP_DATA
 
+; ---------- FAM-08：安装结果文件（应用更新助手读取；无结果视为失败） ----------
+Function WriteUpdateSuccess
+  ReadEnvStr $0 "FAMILY_UPDATE_RESULT"
+  ${If} $0 != ""
+    FileOpen $1 "$0" w
+    FileWrite $1 "{$\"success$\":true,$\"exit_code$\":0,$\"version$\":$\"${APP_VERSION}$\"}"
+    FileClose $1
+  ${EndIf}
+FunctionEnd
+
+Function .onInstFailed
+  ReadEnvStr $0 "FAMILY_UPDATE_RESULT"
+  ${If} $0 != ""
+    FileOpen $1 "$0" w
+    FileWrite $1 "{$\"success$\":false,$\"exit_code$\":1,$\"version$\":$\"${APP_VERSION}$\"}"
+    FileClose $1
+  ${EndIf}
+FunctionEnd
+
 ; ---------- CLI global command: append $INSTDIR to HKCU PATH (idempotent) ----------
 Function AddToUserPath
   Push $0
@@ -234,6 +253,7 @@ Section "${APP_DISPLAY_NAME}" SEC_APP
     DetailPrint "更新安装完成，正在重新启动 IDPhoto-Mini..."
     Exec '"$INSTDIR\${APP_EXE}"'
   ${EndIf}
+  Call WriteUpdateSuccess
   RMDir /r "$TOOLSDIR"
 SectionEnd
 

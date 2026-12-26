@@ -17,6 +17,7 @@ from ..errors import (
     ModelNotReadyError,
     ModelRuntimeError,
 )
+from ..family_cli import handle_meta_command
 from .output import Result, emit, take_warnings, warning
 
 COMMANDS = (
@@ -56,6 +57,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", required=True)
 
+    p_help = sub.add_parser("help", help="输出完整命令树；--json 输出机器可读契约")
+    p_help.add_argument("command_path", nargs="*", help="要查看的子命令路径，如 jobs rerun")
+    sub.add_parser("doctor", help="环境自检：Python/版本源/数据目录/磁盘/端口/发布工具链")
+
     p = sub.add_parser("detect", help="检测人脸并给出自动构图建议")
     p.add_argument("-i", "--input", required=True)
     p.add_argument("--size-spec", default="preset:一寸")
@@ -73,6 +78,8 @@ def build_parser() -> argparse.ArgumentParser:
     for action in ("show", "cancel"):
         sp = jobs_sub.add_parser(action)
         sp.add_argument("job_id")
+    sp = jobs_sub.add_parser("rerun", help="用保存的源文件与原始参数重跑（需常驻服务）")
+    sp.add_argument("job_id")
     sp = jobs_sub.add_parser("download")
     sp.add_argument("job_id")
     sp.add_argument("-o", "--output-dir", default="outputs")
@@ -225,13 +232,17 @@ def _dispatch(args: argparse.Namespace, as_json: bool) -> dict[str, Any]:
     if cmd == "jobs":
         row = service.job_store.get(args.job_id) if hasattr(args, "job_id") else None
         url: str | None = None
-        if row is None and not args.no_remote:
+        if (row is None or args.action == "rerun") and not args.no_remote:
             try:
                 url = remote.discover_server(args.server, allow_remote=args.allow_remote)
             except remote.RemoteError as exc:
                 warning(f"未发现常驻服务（{exc.reason}），改查本地任务记录", as_json)
 
         def local_job() -> dict[str, Any]:
+            if args.action == "rerun":
+                raise remote.RemoteError(
+                    "重跑需要常驻服务（POST /api/jobs/{job_id}/rerun）", "NOT_READY"
+                )
             if args.action == "show":
                 return service.jobs_show(args.job_id)
             if args.action == "cancel":
@@ -241,6 +252,8 @@ def _dispatch(args: argparse.Namespace, as_json: bool) -> dict[str, Any]:
             return service.jobs_thumb(args.job_id, args.index, args.output)
 
         def remote_job(base: str) -> dict[str, Any]:
+            if args.action == "rerun":
+                return remote.jobs_rerun(base, args.job_id)
             if args.action == "show":
                 return remote.jobs_show(base, args.job_id)
             if args.action == "cancel":
@@ -377,6 +390,9 @@ def main(argv: list[str] | None = None) -> int:
         logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s",
                             stream=sys.stderr)
     raw = list(sys.argv[1:] if argv is None else argv)
+    meta = handle_meta_command(raw, build_parser(), prog="idphoto", port=8765)
+    if meta is not None:
+        return meta
     try:
         raw, as_json, no_remote, server, allow_remote = preextract(raw)
     except InvalidInputError as exc:

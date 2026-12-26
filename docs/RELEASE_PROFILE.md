@@ -77,6 +77,7 @@
 | `IDPhoto-Mini-Setup-v<version>.exe` | NSIS 当前用户安装器（内嵌数据卷与 7za） |
 | `IDPhoto-Mini-Data.7z.001..NNN` | 数据卷（`app/` 全量，单卷 ≤1900MB） |
 | `SHA256SUMS` | 覆盖 Setup 与全部分卷 |
+| `SHA256SUMS.sig` | SSH Ed25519 分离签名；更新器内置 `family-release-2026` 公钥，缺少或验签失败即拒绝安装 |
 | `upload-list.json` | 待上传清单（文件名/字节/SHA256） |
 
-构建根：`D:/R5Build/IDPhoto-Mini/`（`cargo-target`、`runtime`、`staging`、`dist`、`tmp` 全在 D 盘）。
+构建根：默认 `<仓库根>/build/`，可用 `-BuildRoot` 覆盖；`cargo-target`、`runtime`、`staging`、`dist`、`tmp` 均位于该目录。
