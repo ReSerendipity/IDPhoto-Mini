@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from PIL import Image, ImageCms
 
 from idphoto.print_layout import (
-    PRINT_TEMPLATES,
     compose_sheet,
     get_template,
     load_icc_profile,
