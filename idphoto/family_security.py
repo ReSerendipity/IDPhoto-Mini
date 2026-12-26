@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import Iterable
+from typing import Any, Iterable
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
@@ -82,7 +82,7 @@ class LocalSecurityMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
-def install_local_security(app: ASGIApp, allowed_origins: Iterable[str] = ()) -> None:
+def install_local_security(app: Any, allowed_origins: Iterable[str] = ()) -> None:
     app.add_middleware(LocalSecurityMiddleware, allowed_origins=tuple(allowed_origins))
 
 

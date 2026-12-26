@@ -171,10 +171,16 @@ def compose_sheet(
             try:
                 src = ImageCms.createProfile("sRGB")
                 dst = ImageCms.ImageCmsProfile(io.BytesIO(icc_profile))
-                canvas = ImageCms.profileToProfile(
-                    canvas, src, dst, outputMode="RGB", renderingIntent=0
+                converted = ImageCms.profileToProfile(
+                    canvas,
+                    src,
+                    dst,
+                    outputMode="RGB",
+                    renderingIntent=0,  # type: ignore[arg-type]
                 )
-                output_profile = icc_profile
+                if converted is not None:
+                    canvas = converted
+                    output_profile = icc_profile
             except (OSError, ImageCms.PyCMSError):
                 output_profile = None
         return canvas, output_profile

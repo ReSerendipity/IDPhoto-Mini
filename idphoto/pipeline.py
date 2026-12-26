@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 from .errors import FaceDetectionError, IdPhotoError, InvalidInputError, JobCanceled
@@ -172,7 +173,7 @@ def render_single(
     }
 
 
-def run_job(files: list[tuple[str, bytes | Path]], params: dict, job_id: str) -> None:
+def run_job(files: Sequence[tuple[str, bytes | Path]], params: dict, job_id: str) -> None:
     """批量任务执行体（在线程池里跑）；结果写盘，任务只留元数据。"""
 
     params = dict(params)

@@ -14,6 +14,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,12 @@ DEFAULT_TTL_SECONDS = 24 * 3600
 DEFAULT_MAX_JOBS = 20
 _TERMINAL = ("done", "error", "canceled")
 _UNSAFE = re.compile(r"[^\w.-]+", re.UNICODE)
+
+
+def _iso_ts(value: float | None) -> str | None:
+    if value is None:
+        return None
+    return datetime.fromtimestamp(value, tz=timezone.utc).isoformat()
 
 
 @dataclass
@@ -151,8 +158,8 @@ class JobRegistry:
                     stage=job.stage,
                     message=str(error.get("message", "")) if error else job.stage,
                     progress=1.0 if status == "done" else 0.0,
-                    created_at=job.created_at,
-                    finished_at=job.finished_at,
+                    created_at=_iso_ts(job.created_at),
+                    finished_at=_iso_ts(job.finished_at),
                     error_code=str(error.get("code", "")) if error else "",
                     error_detail=error,
                     artifacts=list(job.results or []),
@@ -211,7 +218,11 @@ class JobRegistry:
                 for job in self._jobs.values()
                 if job.status in _TERMINAL and job.finished_at
             ]
-            expired = [job for job in terminal if now - float(job.finished_at) > self.ttl_seconds]
+            expired = [
+                job
+                for job in terminal
+                if job.finished_at is not None and now - job.finished_at > self.ttl_seconds
+            ]
             for job in expired:
                 self._drop(job)
 

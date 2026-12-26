@@ -471,6 +471,11 @@ def _store_job_sources(job_id: str, entries: list[tuple[str, Path]]) -> list[str
     return stored
 
 
+def _remove_if_exists(path: str) -> None:
+    if os.path.exists(path):
+        os.unlink(path)
+
+
 def _start_job(
     job,
     entries: list[tuple[str, Path]],
@@ -484,7 +489,7 @@ def _start_job(
         try:
             async with _RENDER_SLOTS:
                 await asyncio.wait_for(
-                    loop.run_in_executor(None, run_job, entries, params, job.id),
+                    loop.run_in_executor(None, lambda: run_job(entries, params, job.id)),
                     timeout=JOB_TIMEOUT,
                 )
         except asyncio.TimeoutError:
@@ -622,7 +627,7 @@ def job_download(request: Request, job_id: str, index: int | None = None, inline
             archive,
             media_type=media,
             headers=headers,
-            background=BackgroundTask(lambda: os.path.exists(archive) and os.unlink(archive)),
+            background=BackgroundTask(_remove_if_exists, archive),
         )
     except BaseException:
         if os.path.exists(archive):

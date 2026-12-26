@@ -40,7 +40,7 @@ def decode_image(data: bytes, filename: str = "") -> Image.Image:
     try:
         probe = Image.open(io.BytesIO(data))
         probe.verify()
-        im = Image.open(io.BytesIO(data))
+        im: Image.Image = Image.open(io.BytesIO(data))
         im.load()
     except Exception as exc:  # noqa: BLE001 - 统一为用户可读错误
         raise InvalidInputError(f"{label}：图像无法解码（{exc}）") from exc
