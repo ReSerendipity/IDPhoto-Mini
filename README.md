@@ -12,6 +12,7 @@
 > 首版模型组合：官方 MODNet（Apache-2.0）+ MTCNN（mtcnn-runtime，Apache-2.0），纯 CPU 可跑。
 
 > 治理规范：[ReSerendipity/.github/governance](https://github.com/ReSerendipity/.github/tree/main/governance)
+> 公开契约：[docs/agent-contract.md](docs/agent-contract.md) · 打印排版：[docs/PRINT_LAYOUT.md](docs/PRINT_LAYOUT.md)
 
 ## 功能（首版）
 
