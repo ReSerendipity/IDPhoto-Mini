@@ -1,5 +1,5 @@
 # IDPhoto-Mini 运行与测试依赖（小型依赖，不含任何模型权重）
-fastapi>=0.110,<0.120
+fastapi>=0.162.5,<0.163
 uvicorn>=0.54.0,<0.55
 python-multipart>=0.0.32
 numpy>=2.2.6,<3.0
