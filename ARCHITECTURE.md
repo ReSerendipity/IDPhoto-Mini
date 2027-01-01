@@ -48,7 +48,7 @@ desktop/src-tauri → scripts/desktop_launch.py
 - 不做身份识别、真人核验、官方证件合规承诺、云端识别或自动模型下载（用户显式运行 `scripts/download_models.py` 除外）。
 - 不引入 CUDA/torch 运行时；安装包只带 CPU onnxruntime，项目权重不入库、不入包。
 - 不把真实人像、`weights/`、`data/`、`results/`、虚拟环境、缓存或 `local/` 私有文件作为源码资产。
-- 与 DocScan-Swift、Matting-Flash 等兄弟仓没有共享代码或模型目录；远程能力也不是多用户云服务。
+- 与 DocScan-Flash、Matting-Flash 等兄弟仓没有共享代码或模型目录；远程能力也不是多用户云服务。
 
 ## 6. 变更影响面
 

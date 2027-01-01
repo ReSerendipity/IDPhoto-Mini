@@ -6,10 +6,7 @@
 本地证件照制作工具（源码首版）：输入一张人像，输出常见尺寸与背景色的证件照。
 **默认只做本地图像处理**——不做云端人脸识别、身份验证或真实证件审核；只有显式使用 CLI `--allow-remote` 才可向非本机服务发送图片。
 
-> **当前状态：`MODEL_TESTED`**
-> 源码、自动化测试与开发模式冒烟已完成；已下载官方权重并跑通真实 MTCNN+MODNet 推理，
-> 导出 295×413px / 300DPI 的一寸证件照（PNG + JPEG）。
-> 首版模型组合：官方 MODNet（Apache-2.0）+ MTCNN（mtcnn-runtime，Apache-2.0），纯 CPU 可跑。
+首版模型组合：官方 MODNet（Apache-2.0）+ MTCNN（mtcnn-runtime，Apache-2.0），纯 CPU 可跑。
 
 > 治理规范：[ReSerendipity/.github/governance](https://github.com/ReSerendipity/.github/tree/main/governance)
 > 公开契约：[docs/agent-contract.md](docs/agent-contract.md) · 打印排版：[docs/PRINT_LAYOUT.md](docs/PRINT_LAYOUT.md)
@@ -133,17 +130,14 @@ JPEG 选项可选中、自定义像素 300×400 生效、全程不产生 `/api/r
 
 ## 真实推理验证
 
+下载官方权重后，可用与网页同一条 MTCNN + MODNet 真实链路直接验证导出：
+
 ```powershell
 .\.venv\Scripts\python.exe scripts\real_infer.py `
-    --input results/real-<时间戳>/input.jpg --outdir results/real-<时间戳>
+    --input <人像图片路径> --outdir <输出目录>
 ```
 
-2026-11-24 在本机以公有领域样本（matplotlib `sample_data/grace_hopper.jpg`，61,306 B）实测：
-MTCNN 检出 1 张人脸；MODNet 抠图 alpha 均值 0.7352；单张总耗时约 2.4s（纯 CPU）；
-导出 `idphoto_295x413_300dpi.png`（180,555 B）与 `.jpg`（49,829 B），均为 295×413px / 300DPI。
-权重 SHA256 `07c308cf…84df9`（25,888,640 B），逐项证据见该目录下的 `metrics.json`
-与 `inference.log`；服务链路（`/api/status` `ready=true`、`/api/detect`、`/api/render`）同图复验通过。
-> 证据快照说明：`metrics.json` / `inference.log` 生成于仓名迁移前，`weight.path` 仍写旧目录 `IDPhoto-Lite\weights\…`；当前仓为 `IDPhoto-Mini`，权重文件按现仓 `weights/` 解析，历史路径不影响复现。
+实测记录与证据快照见内部维护说明（本地文档，不随仓库发布）。
 
 ## 显存与性能
 
@@ -171,11 +165,10 @@ MTCNN 检出 1 张人脸；MODNet 抠图 alpha 均值 0.7352；单张总耗时�
 - 抠图仅 MODNet；对纯色换底场景未使用 `hivision_modnet`（许可原因）。
 - 任务结果保存在进程内存，服务重启即清空。
 - 真实推理已在单张公有领域人像上跑通自动链路；批量多张、JPEG/自定义像素/DPI/多底色/
-  feather 组合、部分失败与缩略图均由 fake 模型的自动化测试覆盖（R5-A），未做真实模型批量回归。
+  feather 组合、部分失败与缩略图由 fake 模型的自动化测试覆盖，未做真实模型批量回归。
 - 人脸边界（无脸/多脸/侧脸/遮挡/贴边）只用 mock 检测结果验证了拒绝与手动兜底，
-  真实 MTCNN 在这些场景下的检出表现待 R5-B 串行回归。
+  真实 MTCNN 在这些场景下的检出表现尚未做系统回归。
 - MTCNN 在低分辨率/强噪点老照片上依赖默认阈值；漏检时按设计转「手动裁剪」，不会伪造结果。
-- 本次 `canvasPos` 显示尺寸换算与预设 change 清空自定义值仅为静态代码改动；未运行浏览器、Playwright、内置浏览器或 GUI，UI 行为未验证。
 
 ## CLI（全局命令）
 
@@ -211,8 +204,8 @@ idphoto serve --port 8765          # 独立服务；端口写入 %LOCALAPPDATA%\
 4. 安装器装完按 `/RELAUNCH` 自动拉起应用；更新助手读取 `FAMILY_UPDATE_RESULT` 并做 `/api/status` 健康检查，失败则恢复备份 `app/` 并重启旧版。
 5. 老用户重复运行安装包是就地覆盖（用户数据在 `%LOCALAPPDATA%\IDPhoto-Mini`，不被删除）；新用户是**全新安装**。
 
-更新源默认是 `ReSerendipity/IDPhoto-Mini`，可用环境变量 `IDPHOTO_UPDATE_REPO` 覆盖；
-历史 Release 资产默认不动。CI 端到端验收见 `.github/workflows/verify-relaunch.yml`。
+更新源默认是 `ReSerendipity/IDPhoto-Mini`，可用环境变量 `IDPHOTO_UPDATE_REPO` 覆盖。
+CI 端到端验收见 `.github/workflows/verify-relaunch.yml`。
 
 ## 质量门禁
 
